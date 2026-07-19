@@ -7,9 +7,9 @@ import { useApp } from "../../context/AppContext";
 import { Sparkles, ArrowRight, ArrowLeft, Check } from "lucide-react";
 import { GlassCard } from "../../components/ui/GlassCard";
 import { GradientButton } from "../../components/ui/GradientButton";
-import { motion, AnimatePresence } from "framer-motion";
 import { BRAND_NAME } from "../../lib/config";
 import { clientFetch } from "../../lib/clientFetch";
+import type { Goal } from "../../lib/data/instruments";
 
 function GoogleIcon({ className }: { className?: string }) {
   return (
@@ -44,17 +44,16 @@ function LoginContent() {
   const [name, setName] = useState(user.name || "");
   const [riskAppetite, setRiskAppetite] = useState<"conservative" | "balanced" | "aggressive">("balanced");
   const [horizon, setHorizon] = useState<"short" | "medium" | "long">("medium");
-  const [goals, setGoals] = useState<("wealth" | "income" | "tax" | "diversification")[]>(["wealth"]);
+  const [goals, setGoals] = useState<Goal[]>(["wealth"]);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [sessionWaitMs, setSessionWaitMs] = useState(0);
 
-  // Don't leave Google buttons disabled forever if /api/auth/session is blocked (e.g. ngrok)
+  // Don't leave Google buttons disabled forever if /api/auth/session is blocked (e.g. ngrok).
+  // sessionWaitMs only matters while status === "loading" (see sessionPending below), so it
+  // never needs resetting when status changes away from loading.
   useEffect(() => {
-    if (status !== "loading") {
-      setSessionWaitMs(0);
-      return;
-    }
+    if (status !== "loading") return;
     const id = window.setInterval(() => setSessionWaitMs(ms => ms + 250), 250);
     return () => window.clearInterval(id);
   }, [status]);
@@ -62,9 +61,10 @@ function LoginContent() {
   const sessionPending = status === "loading" && sessionWaitMs < 4000;
 
   useEffect(() => {
-    if (continueDemo || fromGoogle) {
-      setMode("profile");
-    }
+    // Synchronises local UI mode from the URL after an OAuth redirect back to
+    // this page — a genuine external signal, not derived render state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- driven by a URL param that can change post-mount
+    if (continueDemo || fromGoogle) setMode("profile");
   }, [continueDemo, fromGoogle]);
 
   useEffect(() => {
@@ -95,7 +95,7 @@ function LoginContent() {
     }
   }, [isHydrated, isAuthenticated, profileComplete, router]);
 
-  const toggleGoal = (goal: "wealth" | "income" | "tax" | "diversification") => {
+  const toggleGoal = (goal: Goal) => {
     setGoals(prev => (prev.includes(goal) ? prev.filter(g => g !== goal) : [...prev, goal]));
   };
 
@@ -252,10 +252,11 @@ function LoginContent() {
               ))}
             </div>
 
-            <div className="min-h-[240px] flex flex-col justify-center">
-              <AnimatePresence mode="wait">
+            {/* Keyed on `step` so the CSS enter animation replays per step. */}
+            <div key={step} className="min-h-[240px] flex flex-col justify-center step-in">
+              <>
                 {step === 1 && (
-                  <motion.div key="s1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-4">
+                  <div className="space-y-4">
                     <div>
                       <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-2">Your Name</label>
                       <input
@@ -266,17 +267,23 @@ function LoginContent() {
                         placeholder="Enter your name"
                       />
                     </div>
-                  </motion.div>
+                  </div>
                 )}
 
                 {step === 2 && (
-                  <motion.div key="s2" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-3">
+                  <div className="space-y-3">
                     <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Risk Appetite</label>
                     {riskOptions.map(opt => (
-                      <div
+                      // A real <button> rather than a clickable <div>: the div
+                      // was unreachable by keyboard and invisible to screen
+                      // readers, so this step could not be completed without a
+                      // mouse.
+                      <button
                         key={opt.id}
+                        type="button"
+                        aria-pressed={riskAppetite === opt.id}
                         onClick={() => setRiskAppetite(opt.id)}
-                        className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex justify-between items-start ${
+                        className={`w-full text-left p-4 rounded-xl border-2 transition-all cursor-pointer flex justify-between items-start ${
                           riskAppetite === opt.id
                             ? "border-violet-500 bg-violet-50 dark:bg-violet-900/20"
                             : "border-slate-200/60 dark:border-slate-700/40 hover:bg-slate-50 dark:hover:bg-slate-800/40"
@@ -291,13 +298,13 @@ function LoginContent() {
                         }`}>
                           {riskAppetite === opt.id && <Check className="w-2.5 h-2.5 text-white" />}
                         </div>
-                      </div>
+                      </button>
                     ))}
-                  </motion.div>
+                  </div>
                 )}
 
                 {step === 3 && (
-                  <motion.div key="s3" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-5">
+                  <div className="space-y-5">
                     <div>
                       <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-2">Horizon</label>
                       <div className="grid grid-cols-3 gap-2">
@@ -327,8 +334,7 @@ function LoginContent() {
                       <div className="grid grid-cols-2 gap-2">
                         {([
                           { id: "wealth" as const, label: "Wealth Growth" },
-                          { id: "income" as const, label: "Regular Income" },
-                          { id: "tax" as const, label: "Tax Saving" },
+                          { id: "income" as const, label: "Stability / Income" },
                           { id: "diversification" as const, label: "Diversification" },
                         ]).map(g => (
                           <button
@@ -346,9 +352,9 @@ function LoginContent() {
                         ))}
                       </div>
                     </div>
-                  </motion.div>
+                  </div>
                 )}
-              </AnimatePresence>
+              </>
             </div>
 
             <div className="flex gap-3 mt-8 pt-6 border-t border-slate-200/60 dark:border-slate-700/40">

@@ -173,6 +173,28 @@ body {
 }
 
 /* ───────────────────────────────────────────────
+   STEP TRANSITION (onboarding wizard)
+
+   Deliberately CSS rather than a JS animation library. A JS animation writes
+   `opacity: 0` as an inline style up front and only clears it once the
+   animation completes — so if requestAnimationFrame is throttled (backgrounded
+   tab, low-power mode) the step stays invisible and onboarding wedges. A CSS
+   keyframe has no such failure mode: the element's resting style is visible,
+   and the animation is pure decoration on top of it.
+─────────────────────────────────────────────── */
+/*
+ * Transform-only, deliberately: never animate opacity here. Browsers pause CSS
+ * animations in backgrounded tabs, so a keyframe starting at `opacity: 0`
+ * leaves the step invisible for as long as the tab stays hidden. A paused
+ * slide still renders readable content.
+ */
+@keyframes stepIn {
+  from { transform: translateX(16px); }
+  to   { transform: none; }
+}
+.step-in { animation: stepIn 0.28s ease-out; }
+
+/* ───────────────────────────────────────────────
    FONT HELPERS
 ─────────────────────────────────────────────── */
 .font-display { font-family: var(--font-display); }
@@ -206,4 +228,5 @@ body {
   .mesh-bg::before  { animation: none; }
   .animate-marquee  { animation: none; }
   .card-hover       { transition: none; }
+  .step-in          { animation: none; }
 }

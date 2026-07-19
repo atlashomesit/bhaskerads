@@ -5,69 +5,63 @@ import { useSearchParams } from "next/navigation";
 import { useApp } from "../../../context/AppContext";
 import { GlassCard } from "../../../components/ui/GlassCard";
 import { DeltaChip } from "../../../components/ui/DeltaChip";
+import { MarketStatusBadge } from "../../../components/ui/MarketStatusBadge";
 import { Search, Star, Filter } from "lucide-react";
 import Link from "next/link";
+import { formatCurrency, EMPTY } from "../../../lib/format";
 
 function DiscoverContent() {
-  const { instruments, watchlist, toggleWatchlist, marketLive, refreshMarket } = useApp();
+  const { instruments, watchlist, toggleWatchlist } = useApp();
   const searchParams = useSearchParams();
 
-  const [searchQuery, setSearchQuery]     = useState(searchParams.get("search") || "");
+  const [searchQuery, setSearchQuery] = useState(searchParams.get("search") || "");
   const [selectedCategory, setSelectedCategory] = useState<"all" | "stock" | "etf">("all");
-  const [selectedSector, setSelectedSector]     = useState("all");
+  const [selectedSector, setSelectedSector] = useState("all");
 
-  const sectors = useMemo(() => ["all", ...Array.from(new Set(instruments.map(i => i.sector)))], [instruments]);
+  const sectors = useMemo(
+    () => ["all", ...Array.from(new Set(instruments.map(i => i.sector))).sort()],
+    [instruments]
+  );
 
-  const filtered = useMemo(() =>
-    instruments.filter(inst => {
-      const q = searchQuery.toLowerCase();
-      return (
-        (inst.name.toLowerCase().includes(q) || inst.ticker.toLowerCase().includes(q)) &&
-        (selectedCategory === "all" || inst.category === selectedCategory) &&
-        (selectedSector   === "all" || inst.sector   === selectedSector)
-      );
-    }),
+  const filtered = useMemo(
+    () =>
+      instruments.filter(inst => {
+        const q = searchQuery.toLowerCase();
+        return (
+          (inst.name.toLowerCase().includes(q) || inst.ticker.toLowerCase().includes(q)) &&
+          (selectedCategory === "all" || inst.category === selectedCategory) &&
+          (selectedSector === "all" || inst.sector === selectedSector)
+        );
+      }),
     [instruments, searchQuery, selectedCategory, selectedSector]
   );
 
   const categories = [
-    { id: "all",   label: "All Assets" },
-    { id: "stock", label: "Stocks" },
-    { id: "etf",   label: "ETFs" },
+    { id: "all" as const, label: "All Assets" },
+    { id: "stock" as const, label: "Stocks" },
+    { id: "etf" as const, label: "ETFs" },
   ];
 
   return (
     <div className="space-y-6">
-
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <h1 className="text-xl md:text-2xl font-black font-display text-slate-900 dark:text-white leading-none">Discover Markets</h1>
+          <h1 className="text-xl md:text-2xl font-black font-display text-slate-900 dark:text-white leading-none">
+            Discover Markets
+          </h1>
           <span className="text-[10px] md:text-xs font-bold text-slate-400 mt-1.5 block uppercase tracking-wider">
-            Top 20 NSE stocks + real ETFs · live updates every 3s
+            NSE stocks and ETFs · live prices
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => refreshMarket("fast")}
-          className={`self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border cursor-pointer ${
-            marketLive
-              ? "border-emerald-300/60 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300"
-              : "border-amber-300/60 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300"
-          }`}
-        >
-          <span className={`w-1.5 h-1.5 rounded-full ${marketLive ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
-          {marketLive ? "NSE Live · 3s" : "Reconnect"}
-        </button>
+        <MarketStatusBadge className="self-start" />
       </div>
 
-      {/* Filters */}
       <GlassCard className="!p-4 space-y-4">
         <div className="relative">
           <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Search by name, ticker, or fund..."
+            placeholder="Search by name or ticker..."
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             className="w-full bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/40 rounded-xl pl-12 pr-4 py-3 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-all text-slate-900 dark:text-white placeholder:text-slate-400"
@@ -78,7 +72,7 @@ function DiscoverContent() {
             {categories.map(cat => (
               <button
                 key={cat.id}
-                onClick={() => setSelectedCategory(cat.id as typeof selectedCategory)}
+                onClick={() => setSelectedCategory(cat.id)}
                 className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   selectedCategory === cat.id
                     ? "bg-white dark:bg-slate-700 text-slate-800 dark:text-white shadow-sm"
@@ -105,11 +99,11 @@ function DiscoverContent() {
         </div>
       </GlassCard>
 
-      {/* Results */}
       <div className="space-y-3">
         <div className="flex justify-between items-center px-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Showing {filtered.length} Assets</span>
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Sorted by relevance</span>
+          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            Showing {filtered.length} assets
+          </span>
         </div>
 
         {filtered.length === 0 ? (
@@ -132,9 +126,11 @@ function DiscoverContent() {
                     </div>
                     <div className="text-left min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-black text-slate-900 dark:text-white truncate">{item.name}</span>
+                        <span className="text-sm font-black text-slate-900 dark:text-white truncate">
+                          {item.name}
+                        </span>
                         <span className="text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded uppercase shrink-0">
-                          {item.category.replace("_", " ")}
+                          {item.category}
                         </span>
                       </div>
                       <span className="text-[10px] font-bold text-slate-400 block mt-1.5 truncate">
@@ -145,11 +141,20 @@ function DiscoverContent() {
 
                   <div className="flex items-center gap-4 ml-4 shrink-0">
                     <Link href={`/instrument/${item.id}`} className="text-right">
-                      <span className="text-sm font-bold font-mono text-slate-800 dark:text-white block">₹{item.price.toFixed(2)}</span>
-                      <div className="mt-1"><DeltaChip value={item.dayChangePercent} className="!py-0.5 !px-1.5" /></div>
+                      <span className="text-sm font-bold font-mono text-slate-800 dark:text-white block">
+                        {item.price !== undefined ? formatCurrency(item.price) : EMPTY}
+                      </span>
+                      <div className="mt-1">
+                        <DeltaChip value={item.dayChangePercent} className="!py-0.5 !px-1.5" />
+                      </div>
                     </Link>
                     <button
-                      onClick={e => { e.stopPropagation(); toggleWatchlist(item.id); }}
+                      onClick={e => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        toggleWatchlist(item.id);
+                      }}
+                      aria-label={isWl ? `Remove ${item.name} from watchlist` : `Add ${item.name} to watchlist`}
                       className={`p-2 rounded-full border transition-all cursor-pointer ${
                         isWl
                           ? "border-amber-300/50 bg-amber-50 dark:bg-amber-900/20 text-amber-500"
@@ -171,11 +176,13 @@ function DiscoverContent() {
 
 export default function DiscoverPage() {
   return (
-    <Suspense fallback={
-      <div className="py-12 flex flex-col items-center justify-center text-center text-slate-400">
-        <p className="text-sm font-semibold">Loading Markets...</p>
-      </div>
-    }>
+    <Suspense
+      fallback={
+        <div className="py-12 flex flex-col items-center justify-center text-center text-slate-400">
+          <p className="text-sm font-semibold">Loading Markets...</p>
+        </div>
+      }
+    >
       <DiscoverContent />
     </Suspense>
   );

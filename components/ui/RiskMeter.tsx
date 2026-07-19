@@ -2,11 +2,31 @@ import React from "react";
 import { cn } from "../../lib/theme/utils";
 
 interface RiskMeterProps {
-  risk: "Low" | "Medium" | "High";
+  /** Undefined while the instrument still lacks enough history to rate. */
+  risk: "Low" | "Medium" | "High" | undefined;
   className?: string;
 }
 
 export function RiskMeter({ risk, className }: RiskMeterProps) {
+  if (!risk) {
+    return (
+      <div className={cn("w-full select-none", className)}>
+        <div className="flex justify-between items-center text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+          <span>Risk Profile</span>
+          <span className="font-bold text-[10px] px-2 py-0.5 rounded-full uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-400">
+            Awaiting data
+          </span>
+        </div>
+        <div className="relative h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full" />
+        <div className="flex justify-between text-[9px] text-slate-400 mt-1.5 font-bold">
+          <span>Conservative</span>
+          <span>Balanced</span>
+          <span>Aggressive</span>
+        </div>
+      </div>
+    );
+  }
+
   const position = risk === "Low" ? "16.6%" : risk === "Medium" ? "50%" : "83.3%";
   const thumbColor = risk === "Low" ? "bg-emerald-500" : risk === "Medium" ? "bg-amber-500" : "bg-red-500";
   const badgeClass =
@@ -27,9 +47,7 @@ export function RiskMeter({ risk, className }: RiskMeterProps) {
       </div>
 
       <div className="relative h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-visible">
-        {/* gradient track */}
         <div className="absolute inset-0 bg-gradient-to-r from-emerald-400 via-amber-400 to-red-500 rounded-full" />
-        {/* thumb */}
         <div
           className={cn(
             "absolute -top-1 w-4.5 h-4.5 rounded-full border-2 border-white dark:border-slate-900 shadow-md transform -translate-x-1/2 transition-all duration-500 ease-out",

@@ -109,7 +109,7 @@ export default function AppLayout({
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search stocks, mutual funds, ETFs..."
+                placeholder="Search stocks, ETFs..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 className="w-full bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/40 rounded-full pl-10 pr-4 py-2 text-xs font-semibold focus:outline-none focus:border-violet-500 focus:bg-white dark:focus:bg-slate-800 transition-all text-slate-800 dark:text-white placeholder:text-slate-400"
@@ -122,10 +122,9 @@ export default function AppLayout({
                 <select
                   value={user.riskAppetite}
                   onChange={e =>
-                    updateUserProfile(
-                      { riskAppetite: e.target.value as "conservative" | "balanced" | "aggressive" },
-                      { swapPortfolio: true }
-                    )
+                    updateUserProfile({
+                      riskAppetite: e.target.value as "conservative" | "balanced" | "aggressive",
+                    })
                   }
                   className="select-brand bg-transparent border-none text-xs font-bold text-slate-800 dark:text-white focus:outline-none cursor-pointer"
                 >

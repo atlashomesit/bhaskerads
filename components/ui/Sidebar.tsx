@@ -69,7 +69,7 @@ export default function Sidebar() {
               <span>{item.name}</span>
               {item.highlight && !isActive && (
                 <span className="ml-auto text-[9px] font-extrabold text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 px-1.5 py-0.5 rounded-full uppercase tracking-wide">
-                  AI
+                  New
                 </span>
               )}
             </Link>

@@ -1,25 +1,32 @@
 import React from "react";
 import { cn } from "../../lib/theme/utils";
+import { EMPTY } from "../../lib/format";
 
 interface DeltaChipProps extends React.HTMLAttributes<HTMLSpanElement> {
-  value: number;
+  /** Undefined renders as "—". A missing figure must not display as 0.00%. */
+  value: number | undefined;
   showIcon?: boolean;
   prefix?: string;
   suffix?: string;
 }
 
-export function DeltaChip({ value, showIcon = true, prefix = "", suffix = "%", className, ...props }: DeltaChipProps) {
-  const isPositive = value > 0;
-  const isNegative = value < 0;
-  const isNeutral  = value === 0;
+export function DeltaChip({
+  value,
+  showIcon = true,
+  prefix = "",
+  suffix = "%",
+  className,
+  ...props
+}: DeltaChipProps) {
+  const known = value !== undefined && Number.isFinite(value);
 
-  const colorClass = isPositive
+  const colorClass = !known
+    ? "bg-slate-100 dark:bg-slate-800 text-slate-400"
+    : value! > 0
     ? "bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400"
-    : isNegative
+    : value! < 0
     ? "bg-red-50 dark:bg-red-900/20 text-red-500 dark:text-red-400"
     : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400";
-
-  const formatted = Math.abs(value).toFixed(2);
 
   return (
     <span
@@ -30,11 +37,11 @@ export function DeltaChip({ value, showIcon = true, prefix = "", suffix = "%", c
       )}
       {...props}
     >
-      {showIcon && !isNeutral && (
-        <span className="text-[10px]">{isPositive ? "▲" : "▼"}</span>
+      {known && showIcon && value !== 0 && (
+        <span className="text-[10px]">{value! > 0 ? "▲" : "▼"}</span>
       )}
       <span className="font-mono">
-        {prefix}{formatted}{suffix}
+        {known ? `${prefix}${Math.abs(value!).toFixed(2)}${suffix}` : EMPTY}
       </span>
     </span>
   );

@@ -1,8 +1,8 @@
-# InvestBright — Personal Investment Recommendations Platform
+# InvestBright — Educational Investment Simulator
 
-InvestBright is a conceptual, mobile-first retail investment recommendation platform modeled on the clarity and UX patterns of Angel One, but with a vibrant, gradient-driven light visual identity. 
+InvestBright is a mobile-first retail investment simulator with a vibrant, gradient-driven visual identity. Prices, charts, and 52-week ranges are **live NSE market data**; holdings, orders, and cash balances are **simulated** — no real money moves and no securities are bought or sold.
 
-This prototype is built using **Next.js (App Router)**, **TypeScript**, and **Tailwind CSS v4** with Recharts data visualizations and Framer Motion animations. It runs entirely on high-fidelity simulated mock data and features an explainable investment matching system.
+Built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS v4**, **Recharts**, and **Framer Motion**.
 
 ---
 
@@ -12,19 +12,16 @@ This prototype is built using **Next.js (App Router)**, **TypeScript**, and **Ta
 - Node.js (v18.x or higher)
 - npm (v10.x or higher)
 
-### Run the App Locally
-1. Install project dependencies:
-   ```bash
-   npm install
-   ```
-2. Start the local development server:
-   ```bash
-   npm run dev
-   ```
-3. Open the app in your browser at `http://localhost:3000`.
+### Run Locally
+```bash
+npm install
+npm run dev
+```
+Open `http://localhost:3000`.
+
+Google sign-in is optional. Without `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` set (see `.env.example`), the app runs in demo mode — profile onboarding still works, just without a real OAuth session.
 
 ### Build for Production
-To build and optimize the application:
 ```bash
 npm run build
 npm run start
@@ -32,73 +29,68 @@ npm run start
 
 ---
 
-## File Structure & Seams
+## How live data works
+
+- `lib/market/yahoo.ts` fetches quotes from Yahoo Finance's public, unauthenticated chart endpoint (`v8/finance/chart`). No API key exists for this endpoint, and there is deliberately no attempt to source fundamentals (P/E, dividend yield, market cap) — that requires Yahoo's `quoteSummary` endpoint, which returns `401 Invalid Crumb` without an authenticated session. Rather than invent those numbers, the app omits them.
+- `lib/market/quoteCache.ts` caches quotes server-side with a TTL tied to the NSE trading session (`lib/market/marketHours.ts`). Every connected browser reads from this shared cache, so the number of upstream requests to Yahoo is bounded by the cache TTL, not by the number of open tabs.
+- `app/api/market/quotes/route.ts` is the only server route that talks to Yahoo. It rate-limits per client IP (`lib/rateLimit.ts`) and serves the cached snapshot.
+- `lib/market/signals.ts` derives volatility, momentum, growth, and a 52-week valuation position from *observed* price history — nothing here is a fixed or invented number.
+
+## Recommendation engine
+
+`lib/recommendations/recommendationEngine.ts` scores each instrument 0–100 against a user's stated risk appetite, horizon, and goals, using only signals derived from real price history:
+
+1. **Risk Fit** (35 pts) — realised volatility vs. stated risk appetite.
+2. **Horizon Fit** (25 pts) — volatility vs. stated investment horizon.
+3. **Goal Alignment** (25 pts) — growth trend for "wealth", stability for "income" (no licensed dividend feed exists, so this is not yield-based), sector type for "diversification".
+4. **Diversification** (15 pts) — penalises adding to an already-concentrated sector.
+
+An instrument with fewer than 20 trading days of history is not scored (`isScoreable`) — the UI shows it as "awaiting data" rather than guessing.
+
+## Portfolio valuation
+
+`lib/portfolio.ts` is the single source of truth for portfolio math (current value, unrealised P&L, today's P&L, sector allocation). Every page that shows a portfolio number imports from here, so the dashboard, portfolio table, and allocation chart cannot disagree with each other.
+
+## Regulatory posture
+
+This is an **educational simulator, not a registered investment advisory service**. `lib/config.ts` exports `SEBI_REGISTRATION_NO = null` — there is no real SEBI registration, and the UI says so explicitly rather than displaying a placeholder formatted like a real registration number. Operating a real investment recommendation platform in India requires registration under the SEBI (Investment Advisers) Regulations, 2013 or the SEBI (Research Analysts) Regulations, 2014.
+
+## File structure
 
 ```
 ├── app/
-│   ├── (app)/                   # Authenticated route shell layout
-│   │   ├── dashboard/           # User dashboard (allocations, watchlists, carousel)
-│   │   ├── discover/            # Market lists & search indices
-│   │   ├── instrument/[id]/     # Interactive charts, stats, and buy/sell modal
-│   │   ├── portfolio/           # Holdings tables, realized P&L, status
-│   │   ├── profile/             # Profile preferences & settings
-│   │   └── recommendations/     # Flagship recommendation console
-│   ├── login/                   # Onboarding questionnaire (Risk Appetite setup)
-│   ├── globals.css              # Design tokens config & custom styling
-│   └── layout.tsx               # Root viewport & font configurations
-├── components/
-│   ├── ui/                      # Shared visual primitives (GlassCard, DeltaChip, etc.)
-│   └── ToastContainer.tsx       # Animated transaction notifications
-├── context/
-│   └── AppContext.tsx           # Global state manager, cash balances & ticking simulation
+│   ├── (app)/                       # Authenticated route shell
+│   │   ├── dashboard/                # Portfolio KPIs, movers, watchlist, allocation
+│   │   ├── discover/                 # Search and filter the instrument universe
+│   │   ├── instrument/[id]/          # Chart, key stats, buy/sell
+│   │   ├── portfolio/                # Holdings table, P&L, back-cast value chart
+│   │   ├── profile/                  # Risk/horizon/goals editor, preferences
+│   │   └── recommendations/          # Ranked suitability matches
+│   ├── api/market/quotes/            # The only server-side Yahoo Finance client
+│   └── login/                        # Google OAuth or demo onboarding
+├── components/ui/                    # Shared visual primitives
+├── context/AppContext.tsx            # Client state: profile, holdings, market polling
 ├── lib/
-│   ├── config.ts                # CENTRAL SEAM: Centralized brand config constants
-│   ├── mock/
-│   │   └── mockData.ts          # Seed data universe (35 assets, historical prices)
-│   └── recommendations/
-│   │   └── recommendationEngine.ts # Recommendation scoring algorithm
+│   ├── data/instruments.ts           # Instrument universe (identity only — no prices)
+│   ├── market/
+│   │   ├── yahoo.ts                  # Yahoo Finance client
+│   │   ├── quoteCache.ts             # Server-side cache + single-flight fetch
+│   │   ├── marketHours.ts            # NSE session detection, cache TTLs
+│   │   └── signals.ts                # Volatility/momentum/growth derivation
+│   ├── recommendations/recommendationEngine.ts
+│   ├── portfolio.ts                  # Shared portfolio valuation
+│   ├── rateLimit.ts                  # Per-client API rate limiting
+│   └── config.ts                     # Brand name, poll intervals, regulatory flag
 ```
 
----
+## Renaming
 
-## Central brand Renaming (中央ブランディング)
+Change `BRAND_NAME` in `lib/config.ts`. Layout headers, footer disclaimers, and metadata update automatically.
 
-All brand names and compliance references are centralized in [lib/config.ts](file:///c:/Users/Sid%20LOQ/OneDrive/Desktop/Angle1/lib/config.ts):
-```typescript
-export const BRAND_NAME = "InvestBright";
-export const SEBI_REGISTRATION_NO = "MOCK-RA-0123456789";
-```
-To rename the application (e.g. to a client-specific brand name), change the `BRAND_NAME` constant in that file. All layout headers, footer disclaimers, metadata titles, and dashboard greetings will update automatically.
+## Extending to a real trading account
 
----
-
-## Personalization & Scoring Logic
-
-The recommendation engine evaluates a mock universe of 35 securities across stocks, mutual funds, and ETFs. Each asset is scored from **0 to 100** based on the user's risk profile, timeline, and goals:
-
-1. **Risk Appetite Fit (Max 30 points)**: Maps the asset's risk volatility (Low/Medium/High) directly to the investor's settings (Conservative/Balanced/Aggressive).
-2. **Investment Horizon Fit (Max 20 points)**: Penalizes short-term users holding highly volatile assets and boosts stable debt or liquid instruments.
-3. **Goal Alignment (Max 25 points)**: Evaluates goal tags:
-   - *Wealth Growth*: Weighted by the asset's growth metrics.
-   - *Regular Income*: Weighted by historical dividend yields.
-   - *Tax Saving*: Awards maximum points for eligible tax-saving ELSS Mutual Funds.
-   - *Diversification*: Highlights asset hedges (Precious Metals, Debt) not heavily concentrated in holdings.
-4. **Sector Diversification (Max 10 points)**: Penalizes assets belonging to sectors that currently represent more than 35% of the user's holdings, helping to keep portfolios balanced.
-5. **Technical Signals (Max 15 points)**: Weighs valuation metrics (P/E ratio valuation margins) and price trend vectors (momentum indicators) depending on the user's risk tolerance.
-
----
-
-## SEBI Regulatory Disclaimers & Compliance
-
-To keep this prototype compliant and ready for review:
-- **Disclaimers**: Footers on the landing page, dashboard, portfolio lists, and profile settings clearly disclose that the platform is a visual simulation.
-- **Simulated Orders**: The buy/sell terminal prominently alerts users that "This is a SIMULATED order. No real money or actual assets are moved."
-- **SEBI Registration Placeholder**: A prototype Research Analyst registration number (`MOCK-RA-0123456789`) is output in regulatory sections. If deploying in a live production environment in India, the operator must obtain SEBI Research Analyst (RA) or Investment Adviser (IA) licensing.
-
----
-
-## Centralized API Seams (Future Real Integration)
-
-To connect a live trading account or a real brokerage API, replace the simulated mocks in:
-- **AppContext (`context/AppContext.tsx`)**: Replace `simulateBuy`/`simulateSell` functions with POST requests to your trade gateway and swap the pricing interval timer for a WebSocket subscription.
-- **Mock Database (`lib/mock/mockData.ts`)**: Replace the static `mockInstruments` array with queries fetching current prices and fundamentals from a database or market data API (e.g. Yahoo Finance, Moneycontrol, or brokerage feeds).
+To connect a real brokerage:
+- Replace `simulateBuy` / `simulateSell` in `context/AppContext.tsx` with calls to your trade gateway.
+- Replace client-side `localStorage` persistence with a real backend and database — holdings, cash, and orders currently live entirely in the browser.
+- Add a licensed fundamentals feed and extend `lib/market/signals.ts` rather than adding fields to the UI directly.
+- Obtain SEBI registration before presenting any of this as investment advice, and set `SEBI_REGISTRATION_NO` in `lib/config.ts` only once that registration is real.

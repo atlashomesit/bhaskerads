@@ -1,64 +1,71 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
+import Link from "next/link";
 import { useApp } from "../../context/AppContext";
-import { getTop20FromInstruments } from "../../lib/market/symbols";
-import { Radio } from "lucide-react";
+import { getEquities } from "../../lib/market/symbols";
+import { MarketStatusBadge } from "./MarketStatusBadge";
+import { formatCurrency, formatIstTime } from "../../lib/format";
 
 export function LiveMarketTicker() {
-  const { instruments, marketLive, marketUpdatedAt, refreshMarket } = useApp();
-  const tickerItems = getTop20FromInstruments(instruments);
+  const { instruments, marketUpdatedAt } = useApp();
 
-  const timeLabel = marketUpdatedAt
-    ? new Date(marketUpdatedAt).toLocaleTimeString("en-IN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
-    : null;
+  // Only ticker instruments we have a real price for — an empty rail is
+  // better than a rail of dashes.
+  const items = useMemo(
+    () => getEquities(instruments).filter(i => i.price !== undefined),
+    [instruments]
+  );
 
   return (
     <div className="relative z-10 w-full bg-white/80 dark:bg-slate-900/80 backdrop-blur border-y border-slate-200/80 dark:border-slate-700/50 select-none">
       <div className="flex items-center gap-3 px-4 py-1.5 border-b border-slate-100/80 dark:border-slate-800/80">
-        <span
-          className={`inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider ${
-            marketLive ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"
-          }`}
-        >
-          <Radio className={`w-3 h-3 ${marketLive ? "animate-pulse" : ""}`} />
-          {marketLive ? "Live NSE · 3s" : "Updating market…"}
-        </span>
-        {timeLabel && (
-          <span className="text-[10px] font-semibold text-slate-400">Updated {timeLabel}</span>
+        <MarketStatusBadge className="!px-2 !py-1" />
+        {marketUpdatedAt && (
+          <span className="text-[10px] font-semibold text-slate-400">
+            Updated {formatIstTime(marketUpdatedAt)} IST
+          </span>
         )}
-        <button
-          type="button"
-          onClick={() => refreshMarket("fast")}
-          className="ml-auto text-[10px] font-bold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
-        >
-          Refresh
-        </button>
       </div>
-      <div className="py-2.5 overflow-hidden">
-        <div className="flex animate-marquee whitespace-nowrap gap-12 w-max items-center">
-          {tickerItems.concat(tickerItems).map((item, idx) => {
-            const isUp = item.dayChangePercent >= 0;
-            return (
-              <div key={`${item.id}-${idx}`} className="inline-flex items-center gap-2 px-2">
-                <span className="font-extrabold text-xs text-slate-800 dark:text-slate-200 tracking-wider">
-                  {item.ticker}
-                </span>
-                <span className="font-mono text-xs font-bold text-slate-600 dark:text-slate-400">
-                  ₹{item.price.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-                <span className={`text-[10px] font-extrabold ${isUp ? "text-emerald-500" : "text-red-500"}`}>
-                  {isUp ? "▲" : "▼"} {Math.abs(item.dayChangePercent).toFixed(2)}%
-                </span>
-              </div>
-            );
-          })}
+
+      {items.length === 0 ? (
+        <div className="py-3 px-4">
+          <span className="text-[10px] font-semibold text-slate-400">Loading market prices…</span>
         </div>
-      </div>
+      ) : (
+        <div className="py-2.5 overflow-hidden">
+          {/* Duplicated once so the marquee loops without a visible seam. */}
+          <div className="flex animate-marquee whitespace-nowrap gap-12 w-max items-center">
+            {[...items, ...items].map((item, index) => {
+              const isUp = (item.dayChangePercent ?? 0) >= 0;
+              return (
+                <Link
+                  key={`${item.id}-${index}`}
+                  href={`/instrument/${item.id}`}
+                  className="inline-flex items-center gap-2 px-2 hover:opacity-70 transition-opacity"
+                  // The second copy is decorative; keep it out of the a11y tree.
+                  aria-hidden={index >= items.length}
+                  tabIndex={index >= items.length ? -1 : undefined}
+                >
+                  <span className="font-extrabold text-xs text-slate-800 dark:text-slate-200 tracking-wider">
+                    {item.ticker}
+                  </span>
+                  <span className="font-mono text-xs font-bold text-slate-600 dark:text-slate-400">
+                    {formatCurrency(item.price)}
+                  </span>
+                  <span
+                    className={`text-[10px] font-extrabold ${
+                      isUp ? "text-emerald-500" : "text-red-500"
+                    }`}
+                  >
+                    {isUp ? "▲" : "▼"} {Math.abs(item.dayChangePercent ?? 0).toFixed(2)}%
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

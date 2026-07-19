@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { Sparkles, ShieldCheck, PieChart, ArrowRight } from "lucide-react";
-import { BRAND_NAME } from "../lib/config";
+import { BRAND_NAME, SEBI_REGISTRATION_NO } from "../lib/config";
 import { LiveMarketTicker } from "../components/ui/LiveMarketTicker";
 
 export default function LandingPage() {
@@ -46,7 +46,7 @@ export default function LandingPage() {
         {/* Badge */}
         <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-violet-400/30 bg-violet-50 dark:bg-violet-900/20 text-violet-700 dark:text-violet-300 text-xs font-bold mb-8 select-none">
           <Sparkles className="w-3.5 h-3.5" />
-          <span>AI-Powered Personal Investment Recommendations</span>
+          <span>Live NSE Data · Explainable Suitability Matching</span>
         </div>
 
         {/* Heading */}
@@ -130,8 +130,8 @@ export default function LandingPage() {
                 icon: <Sparkles className="w-6 h-6" />,
                 color: "text-violet-600 dark:text-violet-400",
                 bg: "bg-violet-50 dark:bg-violet-900/20",
-                title: "Explainable AI Matching",
-                desc: "No black-box recommendations. Every suggestion details exactly how it aligns with your goals, timeline, and risk appetite.",
+                title: "Explainable Matching",
+                desc: "No black-box scores. Every suggestion shows exactly how observed volatility and price trend line up with your goals, timeline, and risk appetite.",
               },
               {
                 icon: <PieChart className="w-6 h-6" />,
@@ -152,38 +152,6 @@ export default function LandingPage() {
                 <div className={`w-12 h-12 rounded-2xl ${f.bg} ${f.color} flex items-center justify-center`}>{f.icon}</div>
                 <h3 className="text-lg font-extrabold text-slate-900 dark:text-white font-display">{f.title}</h3>
                 <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">{f.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Testimonials ── */}
-      <section className="relative z-10 py-20 select-none">
-        <div className="max-w-6xl w-full mx-auto px-6">
-          <div className="text-center mb-12">
-            <h2 className="text-3xl font-extrabold font-display text-slate-900 dark:text-white">What Investors Are Saying</h2>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            {[
-              {
-                quote: `"${BRAND_NAME} has completely changed how I think about my mutual fund allocations. Seeing the transparent factor breakdown made me realize I was heavily over-concentrated in tech!"`,
-                name: "Amit Mishra", role: "Balanced Retail Investor", initials: "AM", grad: "grad-sunrise",
-              },
-              {
-                quote: `"The interface is so vibrant and responsive. The real-time ticking simulator makes it feel like a real trading desk, but the education aspect is what really shines."`,
-                name: "Kavita Verma", role: "Aggressive Wealth Accumulator", initials: "KV", grad: "grad-aqua",
-              },
-            ].map((t, i) => (
-              <div key={i} className="glass p-6">
-                <p className="text-sm text-slate-600 dark:text-slate-300 italic leading-relaxed">{t.quote}</p>
-                <div className="mt-5 flex items-center gap-3">
-                  <div className={`w-9 h-9 rounded-full ${t.grad} flex items-center justify-center text-white font-bold text-xs`}>{t.initials}</div>
-                  <div>
-                    <span className="text-xs font-bold text-slate-900 dark:text-white block">{t.name}</span>
-                    <span className="text-[10px] text-slate-500 block mt-0.5 uppercase tracking-wider">{t.role}</span>
-                  </div>
-                </div>
               </div>
             ))}
           </div>
@@ -211,13 +179,19 @@ export default function LandingPage() {
           <div className="text-[10px] text-slate-400 leading-relaxed space-y-3 font-medium">
             <p>
               <span className="font-extrabold text-slate-600 dark:text-slate-300 uppercase tracking-wider block mb-1">Regulatory Disclosure & Disclaimer:</span>
-              {BRAND_NAME} is a conceptual demonstration and high-fidelity prototype. All financial calculations, price indexes, returns, match scores, sector allocations, and trade transactions are completely simulated for educational purposes only. No real money or actual trade orders are executed.
+              {BRAND_NAME} is an educational simulator. Prices and charts are live NSE market data; holdings, orders and cash balances are simulated for learning purposes only. No real money or actual trade orders are executed.
             </p>
             <p>
-              This simulator does not constitute financial advice or an endorsement to buy or sell securities. Recommending specific financial assets in India requires SEBI registration. Past performance is not indicative of future returns. Equity investments are subject to market risks.
+              This simulator does not constitute financial advice or an endorsement to buy or sell securities.
+              {SEBI_REGISTRATION_NO
+                ? " "
+                : ` ${BRAND_NAME} is not registered with SEBI as an Investment Adviser or Research Analyst. `}
+              Recommending specific financial assets in India requires SEBI registration under the SEBI
+              (Investment Advisers) Regulations, 2013 or the SEBI (Research Analysts) Regulations, 2014.
+              Past performance is not indicative of future returns. Equity investments are subject to market risks.
             </p>
             <div className="flex justify-between items-center flex-wrap gap-4 text-[9px] uppercase tracking-wider font-extrabold text-slate-400">
-              <span>Prototype SEBI Reg No: MOCK-RA-0123456789</span>
+              <span>{SEBI_REGISTRATION_NO ? `SEBI Reg No: ${SEBI_REGISTRATION_NO}` : "Not SEBI Registered"}</span>
               <span>© {new Date().getFullYear()} {BRAND_NAME}. All rights reserved.</span>
             </div>
           </div>

@@ -37,7 +37,7 @@ function LegalShell({
             {children}
           </div>
           <p className="text-[10px] text-slate-400 uppercase tracking-wider font-bold pt-4 border-t border-slate-200/60 dark:border-slate-700/40">
-            Prototype · SEBI Reg No: {SEBI_REGISTRATION_NO} · Last updated July 2026
+            Educational simulator · {SEBI_REGISTRATION_NO ? `SEBI Reg No: ${SEBI_REGISTRATION_NO}` : "Not SEBI registered"}
           </p>
         </div>
       </main>

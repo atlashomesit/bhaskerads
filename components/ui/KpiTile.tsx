@@ -1,61 +1,88 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { GlassCard } from "./GlassCard";
 import { DeltaChip } from "./DeltaChip";
-import { ResponsiveContainer, LineChart, Line } from "recharts";
+import { EMPTY } from "../../lib/format";
 
 interface KpiTileProps {
   label: string;
-  value: number;
-  delta: number;
+  /** Undefined renders as "—" rather than as zero. */
+  value: number | undefined;
   deltaPercent?: number;
   prefix?: string;
   suffix?: string;
   decimals?: number;
-  history?: number[];
+  /** Qualifier for the delta, e.g. "today". */
+  deltaLabel?: string;
+  footnote?: string;
   className?: string;
 }
 
+const ANIMATION_MS = 600;
+const FRAME_MS = 16;
+
+/**
+ * Animated number.
+ *
+ * Counts from the previously displayed value to the new one. It used to
+ * restart from zero on every change, so with live prices refreshing the
+ * portfolio total it spent most of its life racing up from ₹0 — the figure was
+ * almost never readable, and briefly showed a wrong number every tick.
+ */
 export function CountUp({
   value,
-  duration = 900,
   prefix = "",
   suffix = "",
   decimals = 2,
 }: {
   value: number;
-  duration?: number;
   prefix?: string;
   suffix?: string;
   decimals?: number;
 }) {
-  const [current, setCurrent] = useState(0);
+  const [displayed, setDisplayed] = useState(value);
+  const fromRef = useRef(value);
 
   useEffect(() => {
-    const totalSteps = 40;
-    const stepTime = duration / totalSteps;
-    let step = 0;
+    const from = fromRef.current;
+    const to = value;
+    if (from === to) return;
 
-    const timer = setInterval(() => {
-      step++;
-      const progress = step / totalSteps;
-      const currentVal = value * (progress * (2 - progress)); // ease-out quad
-      if (step >= totalSteps) {
-        setCurrent(value);
-        clearInterval(timer);
+    // A large jump is usually a data load rather than a price tick; snap to it.
+    if (from === 0 || Math.abs(to - from) / Math.max(Math.abs(from), 1) > 0.5) {
+      fromRef.current = to;
+      setDisplayed(to);
+      return;
+    }
+
+    const start = performance.now();
+    let frame = 0;
+
+    const tick = () => {
+      const progress = Math.min(1, (performance.now() - start) / ANIMATION_MS);
+      const eased = progress * (2 - progress); // ease-out quad
+      const next = from + (to - from) * eased;
+      setDisplayed(next);
+
+      if (progress < 1) {
+        frame = window.setTimeout(tick, FRAME_MS);
       } else {
-        setCurrent(currentVal);
+        fromRef.current = to;
       }
-    }, stepTime);
+    };
 
-    return () => clearInterval(timer);
-  }, [value, duration]);
+    tick();
+    return () => {
+      window.clearTimeout(frame);
+      fromRef.current = to;
+    };
+  }, [value]);
 
   return (
     <span className="font-mono">
       {prefix}
-      {current.toLocaleString("en-IN", {
+      {displayed.toLocaleString("en-IN", {
         minimumFractionDigits: decimals,
         maximumFractionDigits: decimals,
       })}
@@ -67,47 +94,35 @@ export function CountUp({
 export function KpiTile({
   label,
   value,
-  delta,
   deltaPercent,
   prefix = "",
   suffix = "",
   decimals = 2,
-  history,
+  deltaLabel = "today",
+  footnote,
   className,
 }: KpiTileProps) {
-  const isPositive = delta >= 0;
-  const chartData  = history ? history.map((val, idx) => ({ id: idx, value: val })) : [];
+  const known = value !== undefined && Number.isFinite(value);
 
   return (
     <GlassCard className={className}>
-      <div className="flex justify-between items-start">
-        <div>
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tracking-wider uppercase">{label}</span>
-          <h3 className="text-2xl font-bold font-display text-slate-900 dark:text-white mt-1 leading-none">
-            <CountUp value={value} prefix={prefix} suffix={suffix} decimals={decimals} />
-          </h3>
-          <div className="mt-2 flex items-center gap-1.5">
-            <DeltaChip value={deltaPercent !== undefined ? deltaPercent : delta} suffix={deltaPercent !== undefined ? "%" : ""} />
-            <span className="text-xs text-slate-400 font-medium">today</span>
-          </div>
-        </div>
-
-        {history && history.length > 0 && (
-          <div className="w-20 h-10 self-center">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData}>
-                <Line
-                  type="monotone"
-                  dataKey="value"
-                  stroke={isPositive ? "#10B981" : "#EF4444"}
-                  strokeWidth={1.5}
-                  dot={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tracking-wider uppercase">
+        {label}
+      </span>
+      <h3 className="text-2xl font-bold font-display text-slate-900 dark:text-white mt-1 leading-none">
+        {known ? (
+          <CountUp value={value!} prefix={prefix} suffix={suffix} decimals={decimals} />
+        ) : (
+          <span className="font-mono text-slate-300 dark:text-slate-600">{EMPTY}</span>
         )}
+      </h3>
+      <div className="mt-2 flex items-center gap-1.5">
+        <DeltaChip value={deltaPercent} />
+        <span className="text-xs text-slate-400 font-medium">{deltaLabel}</span>
       </div>
+      {footnote && (
+        <span className="text-[10px] text-slate-400 font-medium block mt-2">{footnote}</span>
+      )}
     </GlassCard>
   );
 }

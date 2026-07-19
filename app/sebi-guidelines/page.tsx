@@ -37,8 +37,9 @@ export default function SebiGuidelinesPage() {
           <div className="space-y-4 text-sm text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
             <p>
               Indian securities markets are regulated by the Securities and Exchange Board of India (SEBI).
-              {BRAND_NAME} displays a <strong className="text-slate-800 dark:text-slate-100">mock registration number</strong> ({SEBI_REGISTRATION_NO})
-              for prototype UI purposes only — it is not a real registration.
+              {BRAND_NAME} is <strong className="text-slate-800 dark:text-slate-100">not registered with SEBI</strong> as
+              an Investment Adviser or Research Analyst. Every match score and suitability rating in this app is a
+              simulation for educational purposes, not a registered recommendation.
             </p>
             <h2 className="text-base font-extrabold text-slate-900 dark:text-white font-display">Key investor reminders</h2>
             <ul className="list-disc pl-5 space-y-2">
@@ -85,7 +86,7 @@ export default function SebiGuidelinesPage() {
             </p>
           </div>
           <p className="text-[10px] text-slate-400 uppercase tracking-wider font-bold pt-4 border-t border-slate-200/60 dark:border-slate-700/40">
-            Prototype · SEBI Reg No: {SEBI_REGISTRATION_NO} · Last updated July 2026
+            Educational simulator · {SEBI_REGISTRATION_NO ? `SEBI Reg No: ${SEBI_REGISTRATION_NO}` : "Not SEBI registered"}
           </p>
         </div>
       </main>

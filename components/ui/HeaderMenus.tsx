@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Bell, ChevronDown, LogOut, User, Settings } from "lucide-react";
 import { useApp } from "../../context/AppContext";
 import { signOut } from "next-auth/react";
+import { formatRelativeTime } from "../../lib/format";
 
 export function NotificationMenu() {
   const { notifications, unreadCount, markNotificationsRead, markNotificationRead } = useApp();
@@ -66,7 +67,9 @@ export function NotificationMenu() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-white">{n.title}</span>
-                    <span className="text-[9px] font-semibold text-slate-400 shrink-0">{n.time}</span>
+                    <span className="text-[9px] font-semibold text-slate-400 shrink-0">
+                      {formatRelativeTime(n.createdAt)}
+                    </span>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">{n.body}</p>
                 </Link>

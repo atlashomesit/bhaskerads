@@ -4,33 +4,35 @@ import React, { useState } from "react";
 import { useApp } from "../../../context/AppContext";
 import { GlassCard } from "../../../components/ui/GlassCard";
 import { GradientButton } from "../../../components/ui/GradientButton";
+import { Disclaimer } from "../../../components/ui/Disclaimer";
 import { Moon, Sun, Bell, User, Scale, SlidersHorizontal, LogOut } from "lucide-react";
-import { BRAND_NAME } from "../../../lib/config";
 import Link from "next/link";
 import { signOut } from "next-auth/react";
+import type { Goal, UserProfile } from "../../../lib/data/instruments";
 
 const activeStyle = "border-violet-500 bg-violet-50 dark:bg-violet-900/20 text-violet-700 dark:text-violet-300 font-bold";
-const idleStyle   = "border-slate-200/60 dark:border-slate-700/40 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800/40 font-semibold";
+const idleStyle = "border-slate-200/60 dark:border-slate-700/40 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800/40 font-semibold";
+
+const GOAL_OPTIONS: { id: Goal; label: string }[] = [
+  { id: "wealth", label: "Wealth Growth" },
+  { id: "income", label: "Stability / Income" },
+  { id: "diversification", label: "Diversification" },
+];
 
 function ProfileEditor({
   user,
   onSave,
 }: {
-  user: ReturnType<typeof useApp>["user"];
-  onSave: (data: {
-    name: string;
-    riskAppetite: typeof user.riskAppetite;
-    horizon: typeof user.horizon;
-    goals: typeof user.goals;
-  }) => void;
+  user: UserProfile;
+  onSave: (data: Pick<UserProfile, "name" | "riskAppetite" | "horizon" | "goals">) => void;
 }) {
   const [name, setName] = useState(user.name);
   const [riskAppetite, setRiskAppetite] = useState(user.riskAppetite);
   const [horizon, setHorizon] = useState(user.horizon);
-  const [goals, setGoals] = useState(user.goals);
+  const [goals, setGoals] = useState<Goal[]>(user.goals);
 
-  const toggleGoal = (g: typeof goals[number]) =>
-    setGoals(prev => prev.includes(g) ? prev.filter(x => x !== g) : [...prev, g]);
+  const toggleGoal = (goal: Goal) =>
+    setGoals(prev => (prev.includes(goal) ? prev.filter(g => g !== goal) : [...prev, goal]));
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,12 +95,7 @@ function ProfileEditor({
       <div className="space-y-2">
         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Goals</label>
         <div className="grid grid-cols-2 gap-2">
-          {([
-            { id: "wealth" as const, label: "Wealth Growth" },
-            { id: "income" as const, label: "Regular Income" },
-            { id: "tax" as const, label: "Tax Saving" },
-            { id: "diversification" as const, label: "Diversification" },
-          ]).map(g => (
+          {GOAL_OPTIONS.map(g => (
             <button
               key={g.id}
               type="button"
@@ -121,16 +118,10 @@ function ProfileEditor({
 }
 
 export default function ProfilePage() {
-  const { user, updateUserProfile, theme, toggleTheme, logout } = useApp();
-  const [notifsEnabled, setNotifsEnabled] = useState(true);
+  const { user, updateUserProfile, theme, toggleTheme, alertsEnabled, setAlertsEnabled, logout } = useApp();
 
-  const handleSave = (data: {
-    name: string;
-    riskAppetite: typeof user.riskAppetite;
-    horizon: typeof user.horizon;
-    goals: typeof user.goals;
-  }) => {
-    updateUserProfile(data, { swapPortfolio: data.riskAppetite !== user.riskAppetite });
+  const handleSave = (data: Pick<UserProfile, "name" | "riskAppetite" | "horizon" | "goals">) => {
+    updateUserProfile(data);
   };
 
   const handleLogout = async () => {
@@ -143,21 +134,24 @@ export default function ProfilePage() {
   return (
     <div className="space-y-6 select-none">
       <div>
-        <h1 className="text-xl md:text-2xl font-black font-display text-slate-900 dark:text-white leading-none">Investor Profile</h1>
+        <h1 className="text-xl md:text-2xl font-black font-display text-slate-900 dark:text-white leading-none">
+          Investor Profile
+        </h1>
         <span className="text-[10px] md:text-xs font-bold text-slate-400 mt-1.5 block uppercase tracking-wider">
-          Edit risk parameters, theme preferences, and review regulatory disclosures
+          Edit risk parameters, preferences, and review regulatory disclosures
         </span>
       </div>
 
-      {/* User avatar header card */}
       <GlassCard className="flex items-center gap-5">
         <div className="w-16 h-16 rounded-2xl grad-primary flex items-center justify-center text-white font-black text-2xl shadow-xl shadow-violet-500/20 shrink-0">
-          {user.name.split(" ").map(n => n[0]).join("")}
+          {user.name.split(" ").map(n => n[0]).join("").slice(0, 2)}
         </div>
-        <div>
-          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white font-display">{user.name}</h2>
+        <div className="min-w-0">
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white font-display truncate">
+            {user.name}
+          </h2>
           <p className="text-xs text-slate-400 font-semibold capitalize mt-0.5">
-            {user.riskAppetite} Investor · {user.horizon}-term horizon
+            {user.riskAppetite} · {user.horizon}-term horizon
           </p>
           <p className="text-[10px] text-violet-600 dark:text-violet-400 font-bold mt-1 uppercase tracking-wider">
             {user.goals.join(" · ")}
@@ -166,30 +160,23 @@ export default function ProfilePage() {
       </GlassCard>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-        {/* Settings Form */}
         <div className="lg:col-span-2 space-y-6">
           <GlassCard>
             <h2 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider mb-5 flex items-center gap-2">
               <User className="w-4 h-4 text-violet-600 dark:text-violet-400" />
               Account & Risk Settings
             </h2>
-
             <ProfileEditor key={formKey} user={user} onSave={handleSave} />
           </GlassCard>
         </div>
 
-        {/* Right column */}
         <div className="space-y-6">
-
-          {/* Preferences */}
           <GlassCard>
             <h2 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider mb-4 flex items-center gap-2">
               <SlidersHorizontal className="w-4 h-4 text-violet-600 dark:text-violet-400" />
               App Preferences
             </h2>
             <div className="space-y-4">
-              {/* Theme toggle */}
               <div className="flex justify-between items-center text-xs font-semibold">
                 <div className="flex items-center gap-2.5">
                   {theme === "light" ? <Sun className="w-4 h-4 text-slate-400" /> : <Moon className="w-4 h-4 text-slate-400" />}
@@ -203,52 +190,46 @@ export default function ProfilePage() {
                 </button>
               </div>
               <hr className="border-slate-200/60 dark:border-slate-700/40" />
-              {/* Notifications */}
               <div className="flex justify-between items-center text-xs font-semibold">
                 <div className="flex items-center gap-2.5">
                   <Bell className="w-4 h-4 text-slate-400" />
-                  <span className="text-slate-800 dark:text-white">Market Alerts</span>
+                  <span className="text-slate-800 dark:text-white">Market Move Alerts</span>
                 </div>
                 <button
-                  onClick={() => setNotifsEnabled(v => !v)}
+                  onClick={() => setAlertsEnabled(!alertsEnabled)}
                   className={`px-4 py-1.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide cursor-pointer transition-all ${
-                    notifsEnabled
+                    alertsEnabled
                       ? "bg-violet-50 dark:bg-violet-900/20 text-violet-700 dark:text-violet-300 border border-violet-300/40 dark:border-violet-700/30"
                       : "bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700"
                   }`}
                 >
-                  {notifsEnabled ? "ON" : "OFF"}
+                  {alertsEnabled ? "ON" : "OFF"}
                 </button>
               </div>
             </div>
           </GlassCard>
 
-          {/* SEBI Compliance */}
           <GlassCard>
             <h2 className="text-xs font-extrabold text-slate-400 uppercase tracking-wider mb-4 flex items-center gap-2">
               <Scale className="w-4 h-4 text-violet-600 dark:text-violet-400" />
-              SEBI Compliance Info
+              Compliance
             </h2>
-            <div className="text-[10px] text-slate-400 leading-relaxed space-y-3 font-medium">
-              <p>
-                <span className="font-extrabold text-slate-600 dark:text-slate-300 uppercase tracking-wider block mb-0.5">Demo Scope:</span>
-                {BRAND_NAME} is a retail-investing visual mockup. Match scores are driven by fixed algorithmic weight factors. No real advisory is provided.
-              </p>
-              <p>
-                Operating investment recommendation platforms in India requires compliance with SEBI (Investment Advisers) Regulations, 2013 or SEBI (Research Analysts) Regulations, 2014.
-              </p>
-              <div className="pt-2 border-t border-slate-200/60 dark:border-slate-700/40 text-[9px] uppercase tracking-wider font-extrabold">
-                <span className="text-violet-600 dark:text-violet-400">SEBI Reg: MOCK-RA-0123456789</span>
-              </div>
+            <div className="space-y-3">
+              <Disclaimer variant="compact" />
               <div className="flex flex-wrap gap-3 pt-1">
-                <Link href="/privacy" className="text-[10px] font-bold text-violet-600 dark:text-violet-400 hover:underline normal-case tracking-normal">Privacy</Link>
-                <Link href="/terms" className="text-[10px] font-bold text-violet-600 dark:text-violet-400 hover:underline normal-case tracking-normal">Terms</Link>
-                <Link href="/sebi-guidelines" className="text-[10px] font-bold text-violet-600 dark:text-violet-400 hover:underline normal-case tracking-normal">SEBI Guidelines</Link>
+                <Link href="/privacy" className="text-[10px] font-bold text-violet-600 dark:text-violet-400 hover:underline">Privacy</Link>
+                <Link href="/terms" className="text-[10px] font-bold text-violet-600 dark:text-violet-400 hover:underline">Terms</Link>
+                <Link href="/sebi-guidelines" className="text-[10px] font-bold text-violet-600 dark:text-violet-400 hover:underline">SEBI Guidelines</Link>
               </div>
             </div>
           </GlassCard>
 
-          <GradientButton variant="outline" size="md" className="w-full !text-red-600 dark:!text-red-400 !border-red-200 dark:!border-red-900/40" onClick={handleLogout}>
+          <GradientButton
+            variant="outline"
+            size="md"
+            className="w-full !text-red-600 dark:!text-red-400 !border-red-200 dark:!border-red-900/40"
+            onClick={handleLogout}
+          >
             <LogOut className="w-4 h-4 mr-2" />
             Sign out of demo
           </GradientButton>

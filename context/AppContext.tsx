@@ -1,11 +1,35 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
-import { Instrument, UserPortfolioHolding, UserProfile, mockInstruments, seedProfiles, seedHoldings } from "../lib/mock/mockData";
-import { RecommendationResult, getRecommendationsForUser } from "../lib/recommendations/recommendationEngine";
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  ReactNode,
+} from "react";
+import {
+  INITIAL_INSTRUMENTS,
+  createProfile,
+  type Goal,
+  type Instrument,
+  type UserPortfolioHolding,
+  type UserProfile,
+} from "../lib/data/instruments";
+import {
+  getRecommendationsForUser,
+  type RecommendationResult,
+} from "../lib/recommendations/recommendationEngine";
 import type { QuotesApiResponse } from "../lib/market/symbols";
+import type { MarketPhase } from "../lib/market/marketHours";
 import { clientFetch } from "../lib/clientFetch";
-import { MARKET_FULL_REFRESH_MS, MARKET_REFRESH_MS } from "../lib/config";
+import {
+  MARKET_CLOSED_REFRESH_MS,
+  MARKET_FULL_REFRESH_MS,
+  MARKET_REFRESH_MS,
+} from "../lib/config";
 
 export interface ToastMessage {
   id: string;
@@ -17,10 +41,13 @@ export interface AppNotification {
   id: string;
   title: string;
   body: string;
-  time: string;
+  /** Epoch ms — rendered as a relative time at display time, not baked in. */
+  createdAt: number;
   read: boolean;
   href?: string;
 }
+
+export type MarketStatus = "connecting" | "live" | "stale" | "offline";
 
 interface AppContextProps {
   user: UserProfile;
@@ -31,19 +58,22 @@ interface AppContextProps {
   toasts: ToastMessage[];
   notifications: AppNotification[];
   unreadCount: number;
+  alertsEnabled: boolean;
   isAuthenticated: boolean;
   isHydrated: boolean;
   profileComplete: boolean;
-  marketLive: boolean;
+  marketStatus: MarketStatus;
+  marketPhase: MarketPhase | null;
   marketUpdatedAt: string | null;
   recommendations: RecommendationResult[];
   toggleTheme: () => void;
-  updateUserProfile: (updates: Partial<UserProfile>, options?: { silent?: boolean; swapPortfolio?: boolean }) => void;
+  setAlertsEnabled: (enabled: boolean) => void;
+  updateUserProfile: (updates: Partial<UserProfile>, options?: { silent?: boolean }) => void;
   completeOnboarding: (profile: Partial<UserProfile>) => void;
   loginWithGoogle: (account: { name: string; email?: string; image?: string }) => void;
   toggleWatchlist: (id: string) => void;
-  simulateBuy: (id: string, quantity: number, price: number) => boolean;
-  simulateSell: (id: string, quantity: number, price: number) => boolean;
+  simulateBuy: (id: string, quantity: number) => boolean;
+  simulateSell: (id: string, quantity: number) => boolean;
   addFunds: (amount: number) => void;
   markNotificationsRead: () => void;
   markNotificationRead: (id: string) => void;
@@ -53,42 +83,36 @@ interface AppContextProps {
   removeToast: (id: string) => void;
 }
 
+/**
+ * Storage keys are versioned. The v1 shape stored invented prices on holdings
+ * and a "tax" goal that no longer exists; reading it back would resurrect data
+ * this release deliberately removed, so v2 simply ignores it.
+ */
 const STORAGE_KEYS = {
-  theme: "ib-theme",
-  user: "ib-user",
-  holdings: "ib-holdings",
-  watchlist: "ib-watchlist",
-  auth: "ib-auth",
-  profileComplete: "ib-profile-complete",
-  notifications: "ib-notifications",
+  theme: "ib.v2.theme",
+  user: "ib.v2.user",
+  holdings: "ib.v2.holdings",
+  watchlist: "ib.v2.watchlist",
+  auth: "ib.v2.auth",
+  profileComplete: "ib.v2.profile-complete",
+  notifications: "ib.v2.notifications",
+  alerts: "ib.v2.alerts",
 } as const;
 
-const DEFAULT_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: "n1",
-    title: "Portfolio update",
-    body: "Your simulated holdings moved +0.8% today. Review movers on the dashboard.",
-    time: "2m ago",
-    read: false,
-    href: "/dashboard",
-  },
-  {
-    id: "n2",
-    title: "New recommendation",
-    body: "Fresh curated picks are ready based on your risk profile.",
-    time: "1h ago",
-    read: false,
-    href: "/recommendations",
-  },
-  {
-    id: "n3",
-    title: "Watchlist alert",
-    body: "An instrument on your watchlist saw elevated momentum.",
-    time: "Yesterday",
-    read: true,
-    href: "/discover",
-  },
+const LEGACY_KEYS = [
+  "ib-theme",
+  "ib-user",
+  "ib-holdings",
+  "ib-watchlist",
+  "ib-auth",
+  "ib-profile-complete",
+  "ib-notifications",
 ];
+
+const DEFAULT_WATCHLIST = ["reliance", "niftybees", "goldbees"];
+
+/** Day move that is worth telling the user about, in percent. */
+const NOTIFY_MOVE_THRESHOLD = 3;
 
 function readJson<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -101,100 +125,136 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
+const VALID_GOALS: Goal[] = ["wealth", "income", "diversification"];
+
+/** Drop anything that does not match the current shape. */
+function sanitiseProfile(value: unknown): UserProfile | null {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as Partial<UserProfile>;
+  if (typeof candidate.name !== "string") return null;
+  if (typeof candidate.cashBalance !== "number" || !Number.isFinite(candidate.cashBalance)) {
+    return null;
+  }
+
+  return createProfile({
+    ...candidate,
+    goals: Array.isArray(candidate.goals)
+      ? candidate.goals.filter((g): g is Goal => VALID_GOALS.includes(g as Goal))
+      : ["wealth"],
+  });
+}
+
+function sanitiseHoldings(value: unknown): UserPortfolioHolding[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(entry => {
+    if (!entry || typeof entry !== "object") return [];
+    const h = entry as Partial<UserPortfolioHolding>;
+    if (typeof h.instrumentId !== "string") return [];
+    if (typeof h.quantity !== "number" || h.quantity <= 0) return [];
+    if (typeof h.avgBuyPrice !== "number" || h.avgBuyPrice <= 0) return [];
+    return [{ instrumentId: h.instrumentId, quantity: h.quantity, avgBuyPrice: h.avgBuyPrice }];
+  });
+}
+
 const AppContext = createContext<AppContextProps | undefined>(undefined);
 
 export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [user, setUser] = useState<UserProfile>(seedProfiles.balanced);
-  const [holdings, setHoldings] = useState<UserPortfolioHolding[]>(seedHoldings.balanced);
-  const [watchlist, setWatchlist] = useState<string[]>(["reliance", "niftybees", "goldbees"]);
-  const [instruments, setInstruments] = useState<Instrument[]>(mockInstruments);
+  const [user, setUser] = useState<UserProfile>(() => createProfile());
+  const [holdings, setHoldings] = useState<UserPortfolioHolding[]>([]);
+  const [watchlist, setWatchlist] = useState<string[]>(DEFAULT_WATCHLIST);
+  const [instruments, setInstruments] = useState<Instrument[]>(INITIAL_INSTRUMENTS);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const [notifications, setNotifications] = useState<AppNotification[]>(DEFAULT_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [alertsEnabled, setAlertsEnabledState] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
   const [profileComplete, setProfileComplete] = useState(false);
-  const [marketLive, setMarketLive] = useState(false);
+  const [marketStatus, setMarketStatus] = useState<MarketStatus>("connecting");
+  const [marketPhase, setMarketPhase] = useState<MarketPhase | null>(null);
   const [marketUpdatedAt, setMarketUpdatedAt] = useState<string | null>(null);
 
   const applyThemeClass = useCallback((next: "light" | "dark") => {
     if (typeof window === "undefined") return;
-    const root = document.documentElement;
-    if (next === "dark") root.classList.add("dark");
-    else root.classList.remove("dark");
+    document.documentElement.classList.toggle("dark", next === "dark");
   }, []);
 
-  // Hydrate from localStorage once on mount (intentional client restore)
+  // Restore the persisted session once, after mount.
   useEffect(() => {
-    const savedTheme = (localStorage.getItem(STORAGE_KEYS.theme) as "light" | "dark" | null) ?? "light";
-    const savedAuth = localStorage.getItem(STORAGE_KEYS.auth) === "1";
-    const savedProfileComplete = localStorage.getItem(STORAGE_KEYS.profileComplete) === "1";
-    const savedUser = readJson<UserProfile | null>(STORAGE_KEYS.user, null);
-    const savedHoldings = readJson<UserPortfolioHolding[] | null>(STORAGE_KEYS.holdings, null);
-    const savedWatchlist = readJson<string[] | null>(STORAGE_KEYS.watchlist, null);
-    const savedNotifs = readJson<AppNotification[] | null>(STORAGE_KEYS.notifications, null);
+    for (const key of LEGACY_KEYS) localStorage.removeItem(key);
 
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate persisted session after mount
+    const savedTheme =
+      (localStorage.getItem(STORAGE_KEYS.theme) as "light" | "dark" | null) ?? "light";
+    const savedUser = sanitiseProfile(readJson<unknown>(STORAGE_KEYS.user, null));
+    const savedHoldings = sanitiseHoldings(readJson<unknown>(STORAGE_KEYS.holdings, null));
+    const savedWatchlist = readJson<string[] | null>(STORAGE_KEYS.watchlist, null);
+    const savedNotifications = readJson<AppNotification[] | null>(
+      STORAGE_KEYS.notifications,
+      null
+    );
+
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restoring persisted session after mount
     setTheme(savedTheme);
     applyThemeClass(savedTheme);
-    setIsAuthenticated(savedAuth);
-    setProfileComplete(savedProfileComplete);
+    setIsAuthenticated(localStorage.getItem(STORAGE_KEYS.auth) === "1");
+    setProfileComplete(localStorage.getItem(STORAGE_KEYS.profileComplete) === "1");
+    setAlertsEnabledState(localStorage.getItem(STORAGE_KEYS.alerts) !== "0");
     if (savedUser) setUser(savedUser);
-    if (savedHoldings) setHoldings(savedHoldings);
-    if (savedWatchlist) setWatchlist(savedWatchlist);
-    if (savedNotifs) setNotifications(savedNotifs);
+    setHoldings(savedHoldings);
+    if (Array.isArray(savedWatchlist)) setWatchlist(savedWatchlist);
+    if (Array.isArray(savedNotifications)) setNotifications(savedNotifications);
     setIsHydrated(true);
   }, [applyThemeClass]);
 
-  // Persist session slices
+  // Persist each slice independently so one large slice does not rewrite others.
   useEffect(() => {
-    if (!isHydrated) return;
-    localStorage.setItem(STORAGE_KEYS.theme, theme);
+    if (isHydrated) localStorage.setItem(STORAGE_KEYS.theme, theme);
   }, [theme, isHydrated]);
 
   useEffect(() => {
-    if (!isHydrated) return;
-    localStorage.setItem(STORAGE_KEYS.user, JSON.stringify(user));
+    if (isHydrated) localStorage.setItem(STORAGE_KEYS.user, JSON.stringify(user));
   }, [user, isHydrated]);
 
   useEffect(() => {
-    if (!isHydrated) return;
-    localStorage.setItem(STORAGE_KEYS.holdings, JSON.stringify(holdings));
+    if (isHydrated) localStorage.setItem(STORAGE_KEYS.holdings, JSON.stringify(holdings));
   }, [holdings, isHydrated]);
 
   useEffect(() => {
-    if (!isHydrated) return;
-    localStorage.setItem(STORAGE_KEYS.watchlist, JSON.stringify(watchlist));
+    if (isHydrated) localStorage.setItem(STORAGE_KEYS.watchlist, JSON.stringify(watchlist));
   }, [watchlist, isHydrated]);
 
   useEffect(() => {
-    if (!isHydrated) return;
-    localStorage.setItem(STORAGE_KEYS.auth, isAuthenticated ? "1" : "0");
+    if (isHydrated) localStorage.setItem(STORAGE_KEYS.auth, isAuthenticated ? "1" : "0");
   }, [isAuthenticated, isHydrated]);
 
   useEffect(() => {
-    if (!isHydrated) return;
-    localStorage.setItem(STORAGE_KEYS.profileComplete, profileComplete ? "1" : "0");
+    if (isHydrated) {
+      localStorage.setItem(STORAGE_KEYS.profileComplete, profileComplete ? "1" : "0");
+    }
   }, [profileComplete, isHydrated]);
 
   useEffect(() => {
-    if (!isHydrated) return;
-    localStorage.setItem(STORAGE_KEYS.notifications, JSON.stringify(notifications));
+    if (isHydrated) {
+      localStorage.setItem(STORAGE_KEYS.notifications, JSON.stringify(notifications));
+    }
   }, [notifications, isHydrated]);
+
+  useEffect(() => {
+    if (isHydrated) localStorage.setItem(STORAGE_KEYS.alerts, alertsEnabled ? "1" : "0");
+  }, [alertsEnabled, isHydrated]);
 
   const removeToast = useCallback((id: string) => {
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 
-  const addToast = useCallback((message: string, type: "success" | "error" | "info" = "info") => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts(prev => {
-      // Deduplicate identical message still visible
-      if (prev.some(t => t.message === message)) return prev;
-      return [...prev, { id, message, type }];
-    });
-    setTimeout(() => removeToast(id), 4000);
-  }, [removeToast]);
+  const addToast = useCallback(
+    (message: string, type: "success" | "error" | "info" = "info") => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts(prev => (prev.some(t => t.message === message) ? prev : [...prev, { id, message, type }]));
+      setTimeout(() => removeToast(id), 4000);
+    },
+    [removeToast]
+  );
 
   const toggleTheme = useCallback(() => {
     setTheme(prev => {
@@ -204,94 +264,88 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     });
   }, [applyThemeClass]);
 
-  const updateUserProfile = useCallback((
-    updates: Partial<UserProfile>,
-    options?: { silent?: boolean; swapPortfolio?: boolean }
-  ) => {
-    setUser(prev => {
-      const next = { ...prev, ...updates };
-      const riskChanged = Boolean(updates.riskAppetite && updates.riskAppetite !== prev.riskAppetite);
-      const shouldSwap = options?.swapPortfolio ?? riskChanged;
+  const setAlertsEnabled = useCallback((enabled: boolean) => {
+    setAlertsEnabledState(enabled);
+  }, []);
 
-      if (shouldSwap && updates.riskAppetite) {
-        const preset = seedProfiles[updates.riskAppetite];
-        setHoldings(seedHoldings[updates.riskAppetite]);
-        // Keep the investor's display name; only swap demo cash/holdings
-        return {
-          ...next,
-          name: updates.name ?? prev.name,
-          cashBalance: preset.cashBalance,
-          horizon: updates.horizon ?? preset.horizon,
-          goals: updates.goals ?? preset.goals,
-        };
-      }
-      return next;
-    });
+  /**
+   * Update the profile.
+   *
+   * Changing risk appetite re-ranks recommendations; it does not touch cash or
+   * holdings. Previously it silently replaced the user's entire portfolio with
+   * a demo preset, destroying every simulated order they had placed.
+   */
+  const updateUserProfile = useCallback(
+    (updates: Partial<UserProfile>, options?: { silent?: boolean }) => {
+      setUser(prev => ({ ...prev, ...updates }));
+      if (options?.silent) return;
 
-    if (!options?.silent) {
-      if (updates.riskAppetite) {
-        addToast(`Risk profile updated to ${updates.riskAppetite}`, "success");
-      } else {
-        addToast("Profile updated successfully", "success");
-      }
-    }
-  }, [addToast]);
-
-  const completeOnboarding = useCallback((profile: Partial<UserProfile>) => {
-    const risk = profile.riskAppetite ?? "balanced";
-    const preset = seedProfiles[risk];
-    setUser(prev => ({
-      name: profile.name?.trim() || prev.name || "Investor",
-      email: profile.email ?? prev.email,
-      image: profile.image ?? prev.image,
-      authProvider: profile.authProvider ?? prev.authProvider ?? "demo",
-      riskAppetite: risk,
-      horizon: profile.horizon ?? preset.horizon,
-      goals: profile.goals ?? preset.goals,
-      cashBalance: preset.cashBalance,
-    }));
-    setHoldings(seedHoldings[risk]);
-    setIsAuthenticated(true);
-    setProfileComplete(true);
-    addToast("Welcome aboard! Your risk profile is ready.", "success");
-  }, [addToast]);
-
-  const loginWithGoogle = useCallback((account: { name: string; email?: string; image?: string }) => {
-    setUser(prev => ({
-      ...prev,
-      name: account.name || prev.name,
-      email: account.email,
-      image: account.image,
-      authProvider: "google",
-    }));
-    setIsAuthenticated(true);
-    addToast(`Signed in with Google as ${account.name}`, "success");
-  }, [addToast]);
-
-  const toggleWatchlist = useCallback((id: string) => {
-    setWatchlist(prev => {
-      const exists = prev.includes(id);
-      const updated = exists ? prev.filter(item => item !== id) : [...prev, id];
-      const instName = instruments.find(i => i.id === id)?.name || id;
       addToast(
-        exists ? `Removed ${instName} from Watchlist` : `Added ${instName} to Watchlist`,
-        exists ? "info" : "success"
+        updates.riskAppetite
+          ? `Risk profile set to ${updates.riskAppetite} — recommendations re-ranked`
+          : "Profile updated",
+        "success"
       );
-      return updated;
-    });
-  }, [instruments, addToast]);
+    },
+    [addToast]
+  );
 
-  const addFunds = useCallback((amount: number) => {
-    if (!Number.isFinite(amount) || amount <= 0) {
-      addToast("Enter a valid amount to add", "error");
-      return;
-    }
-    setUser(prev => ({ ...prev, cashBalance: prev.cashBalance + amount }));
-    addToast(`Added ₹${amount.toLocaleString("en-IN")} to simulated balance`, "success");
-  }, [addToast]);
+  const completeOnboarding = useCallback(
+    (profile: Partial<UserProfile>) => {
+      setUser(prev =>
+        createProfile({
+          ...prev,
+          ...profile,
+          name: profile.name?.trim() || prev.name || "Investor",
+        })
+      );
+      setIsAuthenticated(true);
+      setProfileComplete(true);
+      addToast("Profile ready — your picks are personalised below.", "success");
+    },
+    [addToast]
+  );
+
+  const loginWithGoogle = useCallback(
+    (account: { name: string; email?: string; image?: string }) => {
+      setUser(prev => ({
+        ...prev,
+        name: account.name || prev.name,
+        email: account.email,
+        image: account.image,
+        authProvider: "google",
+      }));
+      setIsAuthenticated(true);
+    },
+    []
+  );
+
+  const toggleWatchlist = useCallback(
+    (id: string) => {
+      const name = instruments.find(i => i.id === id)?.name ?? id;
+      setWatchlist(prev => {
+        const exists = prev.includes(id);
+        addToast(exists ? `Removed ${name} from watchlist` : `Added ${name} to watchlist`, exists ? "info" : "success");
+        return exists ? prev.filter(item => item !== id) : [...prev, id];
+      });
+    },
+    [instruments, addToast]
+  );
+
+  const addFunds = useCallback(
+    (amount: number) => {
+      if (!Number.isFinite(amount) || amount <= 0) {
+        addToast("Enter a valid amount", "error");
+        return;
+      }
+      setUser(prev => ({ ...prev, cashBalance: prev.cashBalance + amount }));
+      addToast(`Added ₹${amount.toLocaleString("en-IN")} to your simulated balance`, "success");
+    },
+    [addToast]
+  );
 
   const markNotificationsRead = useCallback(() => {
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    setNotifications(prev => prev.map(n => (n.read ? n : { ...n, read: true })));
   }, []);
 
   const markNotificationRead = useCallback((id: string) => {
@@ -301,204 +355,319 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const logout = useCallback(() => {
     setIsAuthenticated(false);
     setProfileComplete(false);
-    setUser(seedProfiles.balanced);
-    setHoldings(seedHoldings.balanced);
-    setWatchlist(["reliance", "niftybees", "goldbees"]);
-    setNotifications(DEFAULT_NOTIFICATIONS);
-    localStorage.removeItem(STORAGE_KEYS.user);
-    localStorage.removeItem(STORAGE_KEYS.holdings);
-    localStorage.removeItem(STORAGE_KEYS.watchlist);
-    localStorage.removeItem(STORAGE_KEYS.notifications);
-    localStorage.setItem(STORAGE_KEYS.auth, "0");
-    localStorage.setItem(STORAGE_KEYS.profileComplete, "0");
+    setUser(createProfile());
+    setHoldings([]);
+    setWatchlist(DEFAULT_WATCHLIST);
+    setNotifications([]);
+    for (const key of Object.values(STORAGE_KEYS)) localStorage.removeItem(key);
     addToast("Signed out", "info");
   }, [addToast]);
 
-  const simulateBuy = useCallback((id: string, quantity: number, price: number): boolean => {
-    const cost = quantity * price;
-    if (user.cashBalance < cost) {
-      addToast(`Insufficient cash balance! Need ₹${cost.toLocaleString("en-IN")}`, "error");
-      return false;
-    }
+  /**
+   * Simulated orders execute at the current live price rather than at a price
+   * passed in by the caller — a price captured at render time can be seconds
+   * stale by the time the user clicks, which let the old code fill orders at
+   * prices the market had already moved past.
+   */
+  const simulateBuy = useCallback(
+    (id: string, quantity: number): boolean => {
+      const instrument = instruments.find(i => i.id === id);
+      if (!instrument?.price) {
+        addToast("No live price available for this instrument yet", "error");
+        return false;
+      }
+      if (!Number.isInteger(quantity) || quantity <= 0) {
+        addToast("Enter a whole quantity greater than zero", "error");
+        return false;
+      }
 
-    setUser(prev => ({ ...prev, cashBalance: prev.cashBalance - cost }));
-    setHoldings(prev => {
-      const existing = prev.find(h => h.instrumentId === id);
-      if (existing) {
+      const price = instrument.price;
+      const cost = quantity * price;
+      if (user.cashBalance < cost) {
+        addToast(
+          `Insufficient balance — this order needs ₹${cost.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`,
+          "error"
+        );
+        return false;
+      }
+
+      setUser(prev => ({ ...prev, cashBalance: prev.cashBalance - cost }));
+      setHoldings(prev => {
+        const existing = prev.find(h => h.instrumentId === id);
+        if (!existing) return [...prev, { instrumentId: id, quantity, avgBuyPrice: price }];
+
         const totalQty = existing.quantity + quantity;
-        const avgPrice = ((existing.avgBuyPrice * existing.quantity) + (price * quantity)) / totalQty;
+        const avgBuyPrice =
+          (existing.avgBuyPrice * existing.quantity + price * quantity) / totalQty;
         return prev.map(h =>
           h.instrumentId === id
-            ? { ...h, quantity: totalQty, avgBuyPrice: Number(avgPrice.toFixed(2)), currentPrice: price }
+            ? { ...h, quantity: totalQty, avgBuyPrice: Number(avgBuyPrice.toFixed(4)) }
             : h
         );
-      }
-      return [...prev, { instrumentId: id, quantity, avgBuyPrice: price, currentPrice: price }];
-    });
+      });
 
-    const instName = instruments.find(i => i.id === id)?.name || id;
-    addToast(`SIMULATED ORDER: Bought ${quantity} shares of ${instName} @ ₹${price}`, "success");
-    return true;
-  }, [user.cashBalance, instruments, addToast]);
-
-  const simulateSell = useCallback((id: string, quantity: number, price: number): boolean => {
-    const existing = holdings.find(h => h.instrumentId === id);
-    if (!existing || existing.quantity < quantity) {
-      addToast(`Cannot sell! You hold only ${existing?.quantity || 0} shares.`, "error");
-      return false;
-    }
-
-    const proceeds = quantity * price;
-    setUser(prev => ({ ...prev, cashBalance: prev.cashBalance + proceeds }));
-    setHoldings(prev => {
-      if (existing.quantity === quantity) return prev.filter(h => h.instrumentId !== id);
-      return prev.map(h =>
-        h.instrumentId === id ? { ...h, quantity: h.quantity - quantity, currentPrice: price } : h
+      addToast(
+        `Simulated buy — ${quantity} × ${instrument.ticker} @ ₹${price.toFixed(2)}`,
+        "success"
       );
-    });
+      return true;
+    },
+    [instruments, user.cashBalance, addToast]
+  );
 
-    const instName = instruments.find(i => i.id === id)?.name || id;
-    addToast(`SIMULATED ORDER: Sold ${quantity} shares of ${instName} @ ₹${price}`, "success");
-    return true;
-  }, [holdings, instruments, addToast]);
+  const simulateSell = useCallback(
+    (id: string, quantity: number): boolean => {
+      const instrument = instruments.find(i => i.id === id);
+      if (!instrument?.price) {
+        addToast("No live price available for this instrument yet", "error");
+        return false;
+      }
+      if (!Number.isInteger(quantity) || quantity <= 0) {
+        addToast("Enter a whole quantity greater than zero", "error");
+        return false;
+      }
 
-  // No simulated price ticks — all listed instruments refresh from live NSE data
-  const marketFetchInFlight = useRef(false);
+      const existing = holdings.find(h => h.instrumentId === id);
+      if (!existing || existing.quantity < quantity) {
+        addToast(`You hold ${existing?.quantity ?? 0} units — cannot sell ${quantity}`, "error");
+        return false;
+      }
 
-  /** Guest browser → /api/market/quotes → Yahoo Finance live NSE data */
+      const price = instrument.price;
+      setUser(prev => ({ ...prev, cashBalance: prev.cashBalance + quantity * price }));
+      setHoldings(prev =>
+        existing.quantity === quantity
+          ? prev.filter(h => h.instrumentId !== id)
+          : prev.map(h => (h.instrumentId === id ? { ...h, quantity: h.quantity - quantity } : h))
+      );
+
+      addToast(
+        `Simulated sell — ${quantity} × ${instrument.ticker} @ ₹${price.toFixed(2)}`,
+        "success"
+      );
+      return true;
+    },
+    [instruments, holdings, addToast]
+  );
+
+  // ── Market data ──────────────────────────────────────────────────────────
+
+  const fetchInFlight = useRef(false);
+  /** Instruments already notified about this session, so alerts fire once. */
+  const notifiedMovers = useRef<Set<string>>(new Set());
+
   const refreshMarket = useCallback(async (mode: "fast" | "full" = "fast") => {
-    if (marketFetchInFlight.current) return;
-    marketFetchInFlight.current = true;
+    if (fetchInFlight.current) return;
+    fetchInFlight.current = true;
+
     try {
       const res = await clientFetch(`/api/market/quotes?mode=${mode}`, { cache: "no-store" });
+      if (!res.ok) {
+        setMarketStatus("offline");
+        return;
+      }
+
       const data = (await res.json()) as QuotesApiResponse;
-      if (!data.ok || !data.quotes?.length) {
-        setMarketLive(false);
+      if (!data.ok || data.quotes.length === 0) {
+        setMarketStatus("offline");
         return;
       }
 
       const byId = new Map(data.quotes.map(q => [q.id, q]));
-      const isFull = data.mode === "full" || mode === "full";
 
-      setInstruments(prev => {
-        const next = prev.map(inst => {
-          const q = byId.get(inst.id);
-          if (!q) return inst;
+      setInstruments(prev =>
+        prev.map(instrument => {
+          const quote = byId.get(instrument.id);
+          if (!quote) return instrument;
 
-          // Fast polls update LTP / day change; keep existing 90D history unless full refresh
-          let history90D = inst.history90D;
-          if (isFull && q.history90D.length > 5) {
-            history90D = q.history90D;
-          } else if (q.history90D.length > 0) {
-            // Patch last point to live price so charts move with the market
-            history90D = [...inst.history90D.slice(0, -1), q.price];
-            if (history90D.length === 0) history90D = [q.price];
-          }
+          // A fast poll carries no daily history; keep what the last full
+          // refresh gave us instead of blanking the charts.
+          const history = quote.history.length > 0 ? quote.history : instrument.history;
+
+          // Likewise for derived signals — they need history to exist.
+          const hasSignals = quote.riskRating !== undefined;
 
           return {
-            ...inst,
-            ticker: q.ticker || inst.ticker,
-            name: q.name || inst.name,
-            price: q.price,
-            prevPrice: q.prevPrice,
-            dayChangePercent: q.dayChangePercent,
-            history90D,
-            momentumScore: isFull ? q.momentumScore : inst.momentumScore,
-            volatilityScore: isFull ? q.volatilityScore : inst.volatilityScore,
-            growthScore: isFull ? q.growthScore : inst.growthScore,
-            valuationScore: isFull ? q.valuationScore : inst.valuationScore,
-            riskRating: isFull ? q.riskRating : inst.riskRating,
-            fiftyTwoWeekHigh: q.fiftyTwoWeekHigh ?? inst.fiftyTwoWeekHigh,
-            fiftyTwoWeekLow: q.fiftyTwoWeekLow ?? inst.fiftyTwoWeekLow,
-            peRatio: undefined,
-            pbRatio: undefined,
-            dividendYield: undefined,
-            marketCap: 0,
+            ...instrument,
+            price: quote.price,
+            prevPrice: quote.prevPrice,
+            dayChangePercent: quote.dayChangePercent,
+            dayHigh: quote.dayHigh,
+            dayLow: quote.dayLow,
+            volume: quote.volume,
+            fiftyTwoWeekHigh: quote.fiftyTwoWeekHigh ?? instrument.fiftyTwoWeekHigh,
+            fiftyTwoWeekLow: quote.fiftyTwoWeekLow ?? instrument.fiftyTwoWeekLow,
+            currency: quote.currency,
+            lastTradeAt: quote.lastTradeAt,
+            history,
+            intraday: quote.intraday.length > 0 ? quote.intraday : instrument.intraday,
+            volatilityScore: hasSignals ? quote.volatilityScore : instrument.volatilityScore,
+            momentumScore: hasSignals ? quote.momentumScore : instrument.momentumScore,
+            growthScore: hasSignals ? quote.growthScore : instrument.growthScore,
+            valuationScore: hasSignals ? quote.valuationScore : instrument.valuationScore,
+            riskRating: hasSignals ? quote.riskRating : instrument.riskRating,
+            hasLiveData: true,
           };
-        });
-        setHoldings(hPrev => {
-          let changed = false;
-          const synced = hPrev.map(h => {
-            const row = next.find(i => i.id === h.instrumentId);
-            if (row && row.price !== h.currentPrice) {
-              changed = true;
-              return { ...h, currentPrice: row.price };
-            }
-            return h;
-          });
-          return changed ? synced : hPrev;
-        });
-        return next;
-      });
-      setMarketLive(true);
-      setMarketUpdatedAt(data.updatedAt);
+        })
+      );
+
+      setMarketPhase(data.phase);
+      setMarketStatus(data.stale ? "stale" : "live");
+      setMarketUpdatedAt(data.fetchedAt);
     } catch {
-      setMarketLive(false);
+      setMarketStatus("offline");
     } finally {
-      marketFetchInFlight.current = false;
+      fetchInFlight.current = false;
     }
   }, []);
 
-  // Live prices every 3s; full history/scores on boot and every 60s
+  /**
+   * Poll the market API.
+   *
+   * The cadence follows the trading session, and polling stops entirely while
+   * the tab is hidden — a background tab left open overnight used to keep
+   * hammering the feed for prices that could not change.
+   */
   useEffect(() => {
-    const boot = window.setTimeout(() => {
-      void refreshMarket("full");
-    }, 0);
+    let fastTimer: number | undefined;
+    let fullTimer: number | undefined;
 
-    const fastInterval = window.setInterval(() => {
-      void refreshMarket("fast");
-    }, MARKET_REFRESH_MS);
+    const clearTimers = () => {
+      if (fastTimer !== undefined) window.clearInterval(fastTimer);
+      if (fullTimer !== undefined) window.clearInterval(fullTimer);
+      fastTimer = undefined;
+      fullTimer = undefined;
+    };
 
-    const fullInterval = window.setInterval(() => {
-      void refreshMarket("full");
-    }, MARKET_FULL_REFRESH_MS);
+    const start = () => {
+      clearTimers();
+      const marketOpen = marketPhase === "open" || marketPhase === null;
+      const interval = marketOpen ? MARKET_REFRESH_MS : MARKET_CLOSED_REFRESH_MS;
+
+      fastTimer = window.setInterval(() => void refreshMarket("fast"), interval);
+      fullTimer = window.setInterval(() => void refreshMarket("full"), MARKET_FULL_REFRESH_MS);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        clearTimers();
+      } else {
+        void refreshMarket("fast");
+        start();
+      }
+    };
+
+    // Deferred a tick so the initial fetch runs as a scheduled callback
+    // rather than synchronously in the effect body.
+    const boot = window.setTimeout(() => void refreshMarket("full"), 0);
+    start();
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       window.clearTimeout(boot);
-      window.clearInterval(fastInterval);
-      window.clearInterval(fullInterval);
+      clearTimers();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [refreshMarket]);
+  }, [refreshMarket, marketPhase]);
 
-  const recommendations = getRecommendationsForUser(user, holdings);
-  const unreadCount = notifications.filter(n => !n.read).length;
+  /**
+   * Derive notifications from what actually happened, rather than shipping a
+   * fixed list of invented ones.
+   */
+  useEffect(() => {
+    if (!isHydrated || !alertsEnabled) return;
 
-  return (
-    <AppContext.Provider
-      value={{
-        user,
-        holdings,
-        watchlist,
-        instruments,
-        theme,
-        toasts,
-        notifications,
-        unreadCount,
-        isAuthenticated,
-        isHydrated,
-        profileComplete,
-        marketLive,
-        marketUpdatedAt,
-        recommendations,
-        toggleTheme,
-        updateUserProfile,
-        completeOnboarding,
-        loginWithGoogle,
-        toggleWatchlist,
-        simulateBuy,
-        simulateSell,
-        addFunds,
-        markNotificationsRead,
-        markNotificationRead,
-        logout,
-        refreshMarket,
-        addToast,
-        removeToast,
-      }}
-    >
-      {children}
-    </AppContext.Provider>
+    const watched = new Set([...watchlist, ...holdings.map(h => h.instrumentId)]);
+    const fresh: AppNotification[] = [];
+
+    for (const instrument of instruments) {
+      if (!watched.has(instrument.id)) continue;
+      if (!instrument.hasLiveData || instrument.dayChangePercent === undefined) continue;
+      if (Math.abs(instrument.dayChangePercent) < NOTIFY_MOVE_THRESHOLD) continue;
+      if (notifiedMovers.current.has(instrument.id)) continue;
+
+      notifiedMovers.current.add(instrument.id);
+      const up = instrument.dayChangePercent > 0;
+      fresh.push({
+        id: `move-${instrument.id}-${new Date().toDateString()}`,
+        title: `${instrument.ticker} ${up ? "up" : "down"} ${Math.abs(instrument.dayChangePercent).toFixed(2)}%`,
+        body: `Now ₹${instrument.price?.toFixed(2)} — ${
+          holdings.some(h => h.instrumentId === instrument.id) ? "in your portfolio" : "on your watchlist"
+        }.`,
+        createdAt: Date.now(),
+        read: false,
+        href: `/instrument/${instrument.id}`,
+      });
+    }
+
+    if (fresh.length === 0) return;
+    // Derived from a mutable ref (notifiedMovers) tracking what has already
+    // fired, which can't be expressed as pure render-time derived state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- appends new alerts as prices cross the move threshold
+    setNotifications(prev => {
+      const known = new Set(prev.map(n => n.id));
+      const added = fresh.filter(n => !known.has(n.id));
+      if (added.length === 0) return prev;
+      return [...added, ...prev].slice(0, 30);
+    });
+  }, [instruments, watchlist, holdings, isHydrated, alertsEnabled]);
+
+  // Scoring the whole universe is not free; recompute only when an input moves.
+  const recommendations = useMemo(
+    () => getRecommendationsForUser(user, holdings, instruments),
+    [user, holdings, instruments]
   );
+
+  const unreadCount = useMemo(
+    () => notifications.filter(n => !n.read).length,
+    [notifications]
+  );
+
+  const value = useMemo(
+    () => ({
+      user,
+      holdings,
+      watchlist,
+      instruments,
+      theme,
+      toasts,
+      notifications,
+      unreadCount,
+      alertsEnabled,
+      isAuthenticated,
+      isHydrated,
+      profileComplete,
+      marketStatus,
+      marketPhase,
+      marketUpdatedAt,
+      recommendations,
+      toggleTheme,
+      setAlertsEnabled,
+      updateUserProfile,
+      completeOnboarding,
+      loginWithGoogle,
+      toggleWatchlist,
+      simulateBuy,
+      simulateSell,
+      addFunds,
+      markNotificationsRead,
+      markNotificationRead,
+      logout,
+      refreshMarket,
+      addToast,
+      removeToast,
+    }),
+    [
+      user, holdings, watchlist, instruments, theme, toasts, notifications, unreadCount,
+      alertsEnabled, isAuthenticated, isHydrated, profileComplete, marketStatus, marketPhase,
+      marketUpdatedAt, recommendations, toggleTheme, setAlertsEnabled, updateUserProfile,
+      completeOnboarding, loginWithGoogle, toggleWatchlist, simulateBuy, simulateSell,
+      addFunds, markNotificationsRead, markNotificationRead, logout, refreshMarket,
+      addToast, removeToast,
+    ]
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };
 
 export const useApp = () => {
