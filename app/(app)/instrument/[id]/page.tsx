@@ -136,6 +136,7 @@ export default function InstrumentDetailPage() {
               history={instrument.history}
               intraday={instrument.intraday}
               currentPrice={instrument.price}
+              prevClose={instrument.prevPrice}
               ticker={instrument.ticker}
             />
           </GlassCard>

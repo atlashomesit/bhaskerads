@@ -50,6 +50,72 @@ export function formatCompact(value: number | undefined): string {
   return value.toLocaleString("en-IN");
 }
 
+/**
+ * Finest precision any price in this app is known to. Quotes are rounded to
+ * paisa on ingest, so rendering a third decimal would invent precision the
+ * exchange never reported.
+ */
+const PRICE_DECIMALS = 2;
+
+/**
+ * Decimal places needed to keep axis ticks distinguishable.
+ *
+ * A fixed precision breaks at both ends of the price range this app covers.
+ * Rounding to whole rupees turned LIQUIDBEES (which sits at ₹1000.00 and moves
+ * by a paisa) into five identical "₹1000" ticks, and collapsed PHARMABEES
+ * (~₹26) to three distinct labels across five gridlines. Precision is derived
+ * from the step between ticks instead — but never beyond paisa.
+ */
+export function axisDecimals(min: number, max: number, tickCount = 4): number {
+  const step = Math.abs(max - min) / Math.max(1, tickCount);
+  if (!Number.isFinite(step) || step === 0) return PRICE_DECIMALS;
+  if (step >= 10) return 0;
+  if (step >= 1) return 1;
+  return PRICE_DECIMALS;
+}
+
+/**
+ * Number of gridlines that can carry distinct labels at the given precision.
+ *
+ * When a series barely moves, the honest fix is fewer ticks — not more
+ * decimals. LIQUIDBEES spanning a single paisa supports exactly two distinct
+ * labels; asking for five would either repeat them or fake sub-paisa detail.
+ */
+export function axisTickCount(min: number, max: number, max_ticks = 5): number {
+  const span = Math.abs(max - min);
+  if (!Number.isFinite(span) || span === 0) return 2;
+  const smallestStep = Math.pow(10, -axisDecimals(min, max));
+  const distinctSteps = Math.floor(span / smallestStep) + 1;
+  return Math.max(2, Math.min(max_ticks, distinctSteps));
+}
+
+/**
+ * Currency tick formatter scaled to the series it labels.
+ *
+ * Large values (portfolio totals) collapse to a "₹38k"-style short form, but
+ * only when the span is wide enough that the rounding cannot produce repeated
+ * labels; otherwise it falls back to full rupees.
+ */
+export function makeCurrencyTickFormatter(
+  min: number,
+  max: number
+): (value: number | string) => string {
+  const span = Math.abs(max - min);
+
+  // Thousands shorthand is only safe when each tick step is >= ₹1000; below
+  // that, two different values would render as the same "₹37k" label.
+  if (min >= 100_000 && span / 4 >= 1_000) {
+    return value => `₹${(Number(value) / 1000).toFixed(0)}k`;
+  }
+
+  const decimals = axisDecimals(min, max);
+  return value =>
+    `₹${Number(value).toLocaleString("en-IN", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    })}`;
+}
+
 export function formatRelativeTime(epochMs: number, now: number = Date.now()): string {
   const seconds = Math.max(0, Math.round((now - epochMs) / 1000));
   if (seconds < 60) return "just now";

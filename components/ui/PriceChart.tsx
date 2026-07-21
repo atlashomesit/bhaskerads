@@ -1,10 +1,25 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  CartesianGrid,
+  ReferenceLine,
+} from "recharts";
 import type { PricePoint } from "../../lib/data/instruments";
 import { DeltaChip } from "./DeltaChip";
-import { formatCurrency, formatIstDate, formatIstTime } from "../../lib/format";
+import {
+  axisTickCount,
+  formatCurrency,
+  formatIstDate,
+  formatIstTime,
+  makeCurrencyTickFormatter,
+} from "../../lib/format";
 
 interface PriceChartProps {
   /** Daily closes, oldest first. */
@@ -12,6 +27,8 @@ interface PriceChartProps {
   /** Current-session closes, oldest first. */
   intraday: PricePoint[];
   currentPrice?: number;
+  /** Previous session's close — the reference the 1D return is measured from. */
+  prevClose?: number;
   ticker: string;
 }
 
@@ -37,7 +54,13 @@ const RANGE_TRADING_DAYS: Record<Exclude<RangeOption, "1D">, number> = {
   "1Y": 252,
 };
 
-export function PriceChart({ history, intraday, currentPrice, ticker }: PriceChartProps) {
+export function PriceChart({
+  history,
+  intraday,
+  currentPrice,
+  prevClose,
+  ticker,
+}: PriceChartProps) {
   const [range, setRange] = useState<RangeOption>("1M");
 
   /** Only offer ranges we hold enough real data to draw truthfully. */
@@ -68,12 +91,59 @@ export function PriceChart({ history, intraday, currentPrice, ticker }: PriceCha
     [points, activeRange]
   );
 
+  /**
+   * Return over the visible window.
+   *
+   * For 1D the reference is the *previous session's close*, not the first
+   * intraday bar — that is what the exchange quotes a day change against.
+   * Anchoring to the 09:15 bar instead reported the move since the opening
+   * print and silently disagreed with the day change shown everywhere else on
+   * the page (an instrument that gapped down at the open and then recovered
+   * would read positive here while the header read negative).
+   */
   const rangeReturnPercent = useMemo(() => {
     if (chartData.length < 2) return undefined;
-    const start = chartData[0].price;
     const end = chartData[chartData.length - 1].price;
+    const start =
+      activeRange === "1D" && prevClose !== undefined && prevClose > 0
+        ? prevClose
+        : chartData[0].price;
     return start > 0 ? ((end - start) / start) * 100 : undefined;
-  }, [chartData]);
+  }, [chartData, activeRange, prevClose]);
+
+  /**
+   * On 1D the previous close is drawn as a reference line, so the axis has to
+   * include it — otherwise the line renders clamped to an edge and the gap
+   * between it and the open is invisible.
+   */
+  const showPrevCloseLine =
+    activeRange === "1D" && prevClose !== undefined && prevClose > 0;
+
+  const [yMin, yMax] = useMemo(() => {
+    const prices = chartData.map(p => p.price);
+    if (prices.length === 0) return [0, 0];
+    const lo = Math.min(...prices);
+    const hi = Math.max(...prices);
+    return showPrevCloseLine
+      ? [Math.min(lo, prevClose!), Math.max(hi, prevClose!)]
+      : [lo, hi];
+  }, [chartData, showPrevCloseLine, prevClose]);
+
+  const yDomain = useMemo<[number, number]>(() => {
+    // A flat series (a peg like LIQUIDBEES) would collapse to a zero-height
+    // domain and render as an unreadable band; give it a nominal pad.
+    if (yMax === yMin) {
+      const pad = Math.max(Math.abs(yMin) * 0.001, 0.01);
+      return [yMin - pad, yMax + pad];
+    }
+    return [yMin, yMax];
+  }, [yMin, yMax]);
+
+  /** Tick precision derived from the plotted span — see makeCurrencyTickFormatter. */
+  const tickFormatter = useMemo(
+    () => makeCurrencyTickFormatter(yDomain[0], yDomain[1]),
+    [yDomain]
+  );
 
   const isUp = (rangeReturnPercent ?? 0) >= 0;
   const strokeColor = isUp ? "#10B981" : "#EF4444";
@@ -106,7 +176,9 @@ export function PriceChart({ history, intraday, currentPrice, ticker }: PriceCha
           </h2>
           <div className="flex items-center gap-2 mt-1.5">
             <DeltaChip value={rangeReturnPercent} />
-            <span className="text-xs text-slate-400 font-medium">over {activeRange}</span>
+            <span className="text-xs text-slate-400 font-medium">
+              {activeRange === "1D" ? "vs previous close" : `over ${activeRange}`}
+            </span>
           </div>
         </div>
 
@@ -147,13 +219,14 @@ export function PriceChart({ history, intraday, currentPrice, ticker }: PriceCha
               minTickGap={28}
             />
             <YAxis
-              domain={["dataMin", "dataMax"]}
+              domain={yDomain}
               stroke="#94A3B8"
               fontSize={10}
               tickLine={false}
               axisLine={false}
-              width={62}
-              tickFormatter={value => `₹${Number(value).toFixed(0)}`}
+              width={72}
+              tickCount={axisTickCount(yDomain[0], yDomain[1])}
+              tickFormatter={tickFormatter}
             />
             <Tooltip
               content={({ active, payload }) => {
@@ -173,6 +246,20 @@ export function PriceChart({ history, intraday, currentPrice, ticker }: PriceCha
                 );
               }}
             />
+            {showPrevCloseLine && (
+              <ReferenceLine
+                y={prevClose}
+                stroke="#94A3B8"
+                strokeDasharray="4 4"
+                strokeWidth={1}
+                label={{
+                  value: `Prev close ${formatCurrency(prevClose)}`,
+                  position: "insideTopLeft",
+                  fontSize: 9,
+                  fill: "#94A3B8",
+                }}
+              />
+            )}
             <Area
               type="monotone"
               dataKey="price"

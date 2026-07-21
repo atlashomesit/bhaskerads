@@ -9,7 +9,16 @@ import { GradientButton } from "../../../components/ui/GradientButton";
 import { Disclaimer } from "../../../components/ui/Disclaimer";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { summarisePortfolio } from "../../../lib/portfolio";
-import { formatCurrency, formatIstDate, formatPercent, formatSignedCurrency, EMPTY } from "../../../lib/format";
+import { istDayKey } from "../../../lib/market/marketHours";
+import {
+  axisTickCount,
+  formatCurrency,
+  formatIstDate,
+  formatPercent,
+  formatSignedCurrency,
+  makeCurrencyTickFormatter,
+  EMPTY,
+} from "../../../lib/format";
 
 /** Trading days of portfolio history to reconstruct. */
 const HISTORY_DAYS = 30;
@@ -45,18 +54,21 @@ export default function PortfolioPage() {
     const dates = reference.instrument!.history.slice(-HISTORY_DAYS).map(p => p.t);
     if (dates.length === 0) return [];
 
-    // Per instrument: timestamp → close, plus its earliest known date so we
-    // never extrapolate a price backwards before the data starts.
+    // Keyed by IST trading day, not by raw timestamp. Bars for the same session
+    // are normally stamped identically (09:15 IST), but a bar carrying a live
+    // price is stamped at the trade instant instead. Matching on the exact
+    // timestamp would miss those and silently carry the previous close forward,
+    // understating the most recent point.
     const lookups = priced.map(row => ({
       quantity: row.holding.quantity,
-      closes: new Map(row.instrument!.history.map(p => [p.t, p.c])),
+      closes: new Map(row.instrument!.history.map(p => [istDayKey(p.t), p.c])),
       ordered: row.instrument!.history,
     }));
 
     return dates.map(t => {
       let total = 0;
       for (const { quantity, closes, ordered } of lookups) {
-        const exact = closes.get(t);
+        const exact = closes.get(istDayKey(t));
         if (exact !== undefined) {
           total += exact * quantity;
           continue;
@@ -73,6 +85,20 @@ export default function PortfolioPage() {
       return { t, label: formatIstDate(t), value: Number(total.toFixed(2)) };
     });
   }, [portfolio.rows]);
+
+  /**
+   * Tick precision follows the actual value span — see makeCurrencyTickFormatter.
+   * Cheap enough to derive on each render (one pass over ~30 points).
+   */
+  const chartValues = chartData.map(point => point.value);
+  const rawMin = chartValues.length ? Math.min(...chartValues) : 0;
+  const rawMax = chartValues.length ? Math.max(...chartValues) : 0;
+  // A perfectly flat series would collapse the axis to zero height and repeat
+  // the same label on every gridline; give it a nominal spread instead.
+  const flatPad = rawMax === rawMin ? Math.max(Math.abs(rawMin) * 0.001, 0.01) : 0;
+  const chartMin = rawMin - flatPad;
+  const chartMax = rawMax + flatPad;
+  const valueTickFormatter = makeCurrencyTickFormatter(chartMin, chartMax);
 
   const summaryCards = [
     {
@@ -165,13 +191,14 @@ export default function PortfolioPage() {
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(148,163,184,0.12)" />
                     <XAxis dataKey="label" stroke="#94A3B8" fontSize={9} tickLine={false} axisLine={false} dy={5} minTickGap={24} />
                     <YAxis
-                      domain={["dataMin", "dataMax"]}
+                      domain={[chartMin, chartMax]}
                       stroke="#94A3B8"
                       fontSize={9}
                       tickLine={false}
                       axisLine={false}
-                      width={54}
-                      tickFormatter={v => `₹${(Number(v) / 1000).toFixed(0)}k`}
+                      width={62}
+                      tickCount={axisTickCount(chartMin, chartMax)}
+                      tickFormatter={valueTickFormatter}
                     />
                     <Tooltip
                       content={({ active, payload }) => {

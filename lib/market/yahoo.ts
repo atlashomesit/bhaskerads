@@ -1,6 +1,6 @@
 import { INSTRUMENT_DEFINITIONS, type PricePoint } from "../data/instruments";
 import { deriveSignals } from "./signals";
-import { isQuoteStale } from "./marketHours";
+import { isQuoteStale, istDayKey } from "./marketHours";
 import type { LiveQuote } from "./symbols";
 
 export type QuoteFetchMode = "fast" | "full";
@@ -58,17 +58,6 @@ interface YahooChartResult {
   meta?: YahooChartMeta;
   timestamp?: number[];
   indicators?: { quote?: Array<{ close?: Array<number | null> }> };
-}
-
-/**
- * Calendar day of an instant, in IST — the timezone the exchange trades in.
- *
- * Comparing raw timestamps or UTC days would put a 15:30 IST close and a
- * 09:15 IST open on the same UTC day in some cases and different ones in
- * others; the exchange's own calendar is the only correct frame here.
- */
-function istDayKey(epochMs: number): string {
-  return new Date(epochMs + (5 * 60 + 30) * 60_000).toISOString().slice(0, 10);
 }
 
 function finiteOrUndefined(n: unknown): number | undefined {

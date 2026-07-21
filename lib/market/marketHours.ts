@@ -21,6 +21,19 @@ function istParts(date: Date): { weekday: number; minutesOfDay: number } {
   };
 }
 
+/**
+ * Calendar day of an instant, in IST — the timezone the exchange trades in.
+ *
+ * Used to decide whether two price points belong to the same trading session.
+ * Comparing raw timestamps fails because a bar carrying a live price is stamped
+ * at the trade instant rather than at the session's opening stamp; comparing
+ * UTC days fails because the IST offset pushes late-session times across the
+ * UTC date boundary.
+ */
+export function istDayKey(epochMs: number): string {
+  return new Date(epochMs + IST_OFFSET_MINUTES * 60_000).toISOString().slice(0, 10);
+}
+
 const PRE_OPEN_START = 9 * 60;       // 09:00 IST
 const SESSION_START = 9 * 60 + 15;   // 09:15 IST
 const SESSION_END = 15 * 60 + 30;    // 15:30 IST
