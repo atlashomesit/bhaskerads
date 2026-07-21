@@ -17,6 +17,11 @@ export interface LiveQuote {
   fiftyTwoWeekLow?: number;
   currency: string;
   lastTradeAt?: number;
+  /**
+   * True when the instrument has not traded recently enough for `price` to be
+   * a current market price (delisted, suspended, or matured).
+   */
+  isStale: boolean;
   /** Daily closes. Populated on `full` refreshes only. */
   history: PricePoint[];
   /** Current-session closes. */

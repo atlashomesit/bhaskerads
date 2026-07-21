@@ -376,6 +376,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         addToast("No live price available for this instrument yet", "error");
         return false;
       }
+      if (instrument.isStale) {
+        addToast(`${instrument.ticker} is not currently trading`, "error");
+        return false;
+      }
       if (!Number.isInteger(quantity) || quantity <= 0) {
         addToast("Enter a whole quantity greater than zero", "error");
         return false;
@@ -420,6 +424,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       const instrument = instruments.find(i => i.id === id);
       if (!instrument?.price) {
         addToast("No live price available for this instrument yet", "error");
+        return false;
+      }
+      if (instrument.isStale) {
+        addToast(`${instrument.ticker} is not currently trading`, "error");
         return false;
       }
       if (!Number.isInteger(quantity) || quantity <= 0) {
@@ -491,7 +499,9 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
             ...instrument,
             price: quote.price,
             prevPrice: quote.prevPrice,
-            dayChangePercent: quote.dayChangePercent,
+            // A dormant instrument's "day change" compares two closes from
+            // months ago. Drop it rather than render it as today's move.
+            dayChangePercent: quote.isStale ? undefined : quote.dayChangePercent,
             dayHigh: quote.dayHigh,
             dayLow: quote.dayLow,
             volume: quote.volume,
@@ -499,6 +509,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
             fiftyTwoWeekLow: quote.fiftyTwoWeekLow ?? instrument.fiftyTwoWeekLow,
             currency: quote.currency,
             lastTradeAt: quote.lastTradeAt,
+            isStale: quote.isStale,
             history,
             intraday: quote.intraday.length > 0 ? quote.intraday : instrument.intraday,
             volatilityScore: hasSignals ? quote.volatilityScore : instrument.volatilityScore,

@@ -49,10 +49,16 @@ const TOTAL_MAX =
   FACTOR_MAX.goalAlignment +
   FACTOR_MAX.diversification;
 
-/** An instrument can only be scored once real history has produced signals. */
+/**
+ * An instrument can only be scored once real history has produced signals.
+ *
+ * Instruments that are no longer trading are excluded outright: recommending
+ * something the user cannot buy is worse than showing one fewer suggestion.
+ */
 export function isScoreable(instrument: Instrument): boolean {
   return (
     instrument.hasLiveData &&
+    !instrument.isStale &&
     instrument.riskRating !== undefined &&
     instrument.volatilityScore !== undefined &&
     instrument.momentumScore !== undefined &&

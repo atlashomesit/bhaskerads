@@ -1,5 +1,6 @@
 import { INSTRUMENT_DEFINITIONS, type PricePoint } from "../data/instruments";
 import { deriveSignals } from "./signals";
+import { isQuoteStale } from "./marketHours";
 import type { LiveQuote } from "./symbols";
 
 export type QuoteFetchMode = "fast" | "full";
@@ -57,6 +58,17 @@ interface YahooChartResult {
   meta?: YahooChartMeta;
   timestamp?: number[];
   indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+}
+
+/**
+ * Calendar day of an instant, in IST — the timezone the exchange trades in.
+ *
+ * Comparing raw timestamps or UTC days would put a 15:30 IST close and a
+ * 09:15 IST open on the same UTC day in some cases and different ones in
+ * others; the exchange's own calendar is the only correct frame here.
+ */
+function istDayKey(epochMs: number): string {
+  return new Date(epochMs + (5 * 60 + 30) * 60_000).toISOString().slice(0, 10);
 }
 
 function finiteOrUndefined(n: unknown): number | undefined {
@@ -136,18 +148,33 @@ function buildQuote(
   const fiftyTwoWeekHigh = finiteOrUndefined(meta.fiftyTwoWeekHigh);
   const fiftyTwoWeekLow = finiteOrUndefined(meta.fiftyTwoWeekLow);
 
+  const lastTradeAt = meta.regularMarketTime ? meta.regularMarketTime * 1000 : undefined;
+
   // Daily history is only pulled on a full refresh.
   const history = dailyChart ? toPricePoints(dailyChart) : [];
 
-  // Splice today's live price onto the last daily bar so the chart's right edge
-  // tracks the market instead of lagging at yesterday's close.
-  if (history.length > 0) {
-    history[history.length - 1] = { ...history[history.length - 1], c: price };
+  // Track the chart's right edge to the live price — but only onto a bar that
+  // is genuinely the same trading day. Yahoo's daily series sometimes lags the
+  // live quote by a session, and blindly overwriting the last bar then rewrites
+  // a *previous* day's settled close with today's price, silently corrupting
+  // history. When the days differ, append instead of overwrite.
+  if (history.length > 0 && lastTradeAt !== undefined) {
+    const lastBar = history[history.length - 1];
+    if (istDayKey(lastBar.t) === istDayKey(lastTradeAt)) {
+      history[history.length - 1] = { ...lastBar, c: price };
+    } else if (lastTradeAt > lastBar.t) {
+      history.push({ t: lastTradeAt, c: price });
+    }
   }
 
   const signals = history.length > 0
     ? deriveSignals(history, price, fiftyTwoWeekHigh, fiftyTwoWeekLow)
     : null;
+
+  // Not currently trading: the "price" is the instrument's last-ever trade, and
+  // `dayChangePercent` compares two closes from months ago. Both are reported
+  // as-is but flagged, so the UI can stop presenting them as today's market.
+  const isStale = isQuoteStale(lastTradeAt);
 
   return {
     id: def.id,
@@ -162,7 +189,8 @@ function buildQuote(
     fiftyTwoWeekHigh,
     fiftyTwoWeekLow,
     currency: meta.currency ?? "INR",
-    lastTradeAt: meta.regularMarketTime ? meta.regularMarketTime * 1000 : undefined,
+    lastTradeAt,
+    isStale,
     history,
     intraday,
     volatilityScore: signals?.volatilityScore,

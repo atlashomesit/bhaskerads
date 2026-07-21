@@ -64,6 +64,13 @@ export interface InstrumentQuote {
   intraday: PricePoint[];
   /** Exchange timestamp of the last trade, epoch ms. */
   lastTradeAt?: number;
+  /**
+   * True when the instrument is no longer actively trading, so `price` is a
+   * historical last trade rather than a current quote. Such instruments are
+   * shown with their real last-traded price but cannot be traded, and their
+   * day change is suppressed rather than displayed as today's move.
+   */
+  isStale?: boolean;
 
   // Signals derived from real price history. See lib/market/signals.ts.
   volatilityScore?: number;
@@ -141,7 +148,10 @@ export const INSTRUMENT_DEFINITIONS: InstrumentDefinition[] = [
   { id: "goldbees",    ticker: "GOLDBEES",   name: "Nippon India ETF Gold BeES",                  category: "etf", sector: "Precious Metals",     yahooSymbol: "GOLDBEES.NS" },
   { id: "silverbees",  ticker: "SILVERBEES", name: "Nippon India Silver ETF",                     category: "etf", sector: "Precious Metals",     yahooSymbol: "SILVERBEES.NS" },
   { id: "liquidbees",  ticker: "LIQUIDBEES", name: "Nippon India ETF Nifty 1D Rate Liquid BeES",  category: "etf", sector: "Debt",                yahooSymbol: "LIQUIDBEES.NS" },
-  { id: "sdl26bees",   ticker: "SDL26BEES",  name: "Nippon India ETF Nifty SDL Apr 2026 Top 20",  category: "etf", sector: "Debt",                yahooSymbol: "SDL26BEES.NS" },
+  // SDL26BEES (Nifty SDL Apr 2026 Top 20) is deliberately absent: it is a
+  // target-maturity ETF that matured in April 2026 and last traded 2026-04-27.
+  // Yahoo still returns its final trade as `regularMarketPrice`, so listing it
+  // put a months-old price on the board as though it were live.
   { id: "mon100",      ticker: "MON100",     name: "Motilal Oswal NASDAQ 100 ETF",                category: "etf", sector: "Technology",          yahooSymbol: "MON100.NS" },
   { id: "cpseetf",     ticker: "CPSEETF",    name: "CPSE ETF",                                    category: "etf", sector: "Energy",              yahooSymbol: "CPSEETF.NS" },
   { id: "autobees",    ticker: "AUTOBEES",   name: "Nippon India Nifty Auto ETF",                 category: "etf", sector: "Automobile",          yahooSymbol: "AUTOBEES.NS" },

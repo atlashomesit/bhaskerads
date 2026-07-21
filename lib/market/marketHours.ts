@@ -65,6 +65,24 @@ export function quoteTtlMs(mode: "fast" | "full", now: Date = new Date()): numbe
   return 15 * 60_000;
 }
 
+/**
+ * A quote whose last trade is older than this is not an active market price.
+ *
+ * Yahoo keeps serving the final trade of a delisted, suspended or matured
+ * instrument as `regularMarketPrice` forever, with no flag to say so. Without
+ * this check the app renders that fossil as a live quote — complete with a day
+ * change computed against a close from months ago.
+ *
+ * Sized to clear the longest realistic run of non-trading days (a holiday
+ * cluster around a weekend) without false-positiving on a healthy instrument.
+ */
+export const STALE_QUOTE_DAYS = 7;
+
+export function isQuoteStale(lastTradeAt: number | undefined, now: number = Date.now()): boolean {
+  if (lastTradeAt === undefined) return false;
+  return now - lastTradeAt > STALE_QUOTE_DAYS * 24 * 60 * 60 * 1000;
+}
+
 /** Human-facing label for the live/stale badge in the UI. */
 export function marketPhaseLabel(phase: MarketPhase): string {
   switch (phase) {

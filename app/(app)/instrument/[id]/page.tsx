@@ -9,7 +9,7 @@ import { PriceChart } from "../../../../components/ui/PriceChart";
 import { DeltaChip } from "../../../../components/ui/DeltaChip";
 import { GradientButton } from "../../../../components/ui/GradientButton";
 import { Star, ShieldAlert, Sparkles, Plus, Minus, ArrowLeft, ArrowUpDown } from "lucide-react";
-import { formatCurrency, formatScore, EMPTY } from "../../../../lib/format";
+import { formatCurrency, formatScore, formatIstDate, formatIstTime, EMPTY } from "../../../../lib/format";
 
 export default function InstrumentDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -45,6 +45,7 @@ export default function InstrumentDetailPage() {
 
   const isWl = watchlist.includes(instrument.id);
   const hasPrice = instrument.price !== undefined;
+  const canTrade = hasPrice && !instrument.isStale;
   const totalCost = hasPrice ? quantity * instrument.price! : undefined;
 
   const handleTradeSubmit = (e: React.FormEvent) => {
@@ -104,9 +105,31 @@ export default function InstrumentDetailPage() {
                   {instrument.ticker} · {instrument.sector}
                 </span>
                 <DeltaChip value={instrument.dayChangePercent} className="!text-[10px]" />
+                {instrument.lastTradeAt !== undefined && (
+                  <span className="text-[10px] font-semibold text-slate-400">
+                    Last traded {formatIstDate(instrument.lastTradeAt)},{" "}
+                    {formatIstTime(instrument.lastTradeAt).slice(0, 5)} IST
+                  </span>
+                )}
               </div>
             </div>
           </div>
+
+          {instrument.isStale && (
+            <div className="p-4 bg-amber-50 dark:bg-amber-900/10 rounded-2xl border border-amber-200/60 dark:border-amber-700/30 flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-relaxed">
+                <span className="font-extrabold uppercase tracking-wide block mb-0.5">
+                  Not currently trading
+                </span>
+                The price below is this instrument&apos;s last recorded trade
+                {instrument.lastTradeAt !== undefined
+                  ? ` on ${formatIstDate(instrument.lastTradeAt)}`
+                  : ""}
+                , not a current market quote. Trading is disabled.
+              </p>
+            </div>
+          )}
 
           <GlassCard>
             <PriceChart
@@ -171,7 +194,7 @@ export default function InstrumentDetailPage() {
               {statRow(
                 "Day Range",
                 instrument.dayLow !== undefined && instrument.dayHigh !== undefined
-                  ? `${formatCurrency(instrument.dayLow, { decimals: 0 })} – ${formatCurrency(instrument.dayHigh, { decimals: 0 })}`
+                  ? `${formatCurrency(instrument.dayLow)} – ${formatCurrency(instrument.dayHigh)}`
                   : EMPTY
               )}
               {statRow("Prev Close", instrument.prevPrice !== undefined ? formatCurrency(instrument.prevPrice) : EMPTY)}
@@ -276,11 +299,13 @@ export default function InstrumentDetailPage() {
                 variant={tradeType === "buy" ? "primary" : "ghost"}
                 className={`w-full ${tradeType === "sell" ? "!border border-red-400/40 !text-red-500 hover:!bg-red-50 dark:hover:!bg-red-900/10" : ""}`}
                 size="md"
-                disabled={!hasPrice}
+                disabled={!canTrade}
               >
-                {hasPrice
-                  ? `Place Simulated ${tradeType === "buy" ? "Buy" : "Sell"} Order`
-                  : "Waiting for a live price…"}
+                {!hasPrice
+                  ? "Waiting for a live price…"
+                  : instrument.isStale
+                  ? "Not currently trading"
+                  : `Place Simulated ${tradeType === "buy" ? "Buy" : "Sell"} Order`}
               </GradientButton>
             </form>
           </GlassCard>
