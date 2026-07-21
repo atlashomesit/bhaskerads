@@ -1,0 +1,17 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	// Must match the existing Worker in Cloudflare — angleone.sreekaratla.com is
+	// attached to it. Renaming here creates a second Worker and strands the domain.
+	"name": "bhaskerads",
+	"account_id": "268fbc55e5364fe69a2bd0e9a4764f68",
+	"main": ".open-next/worker.js",
+	// Matches the workerd build shipped with wrangler 4.112 (1.20260714.1).
+	"compatibility_date": "2026-07-14",
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"assets": {
+		"directory": ".open-next/assets",
+		"binding": "ASSETS"
+	}
+	// No R2 incremental cache / IMAGES binding / self-reference service: this app has
+	// no ISR and no next/image, so the extra infra would be dead weight.
+}

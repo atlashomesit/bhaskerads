@@ -1,0 +1,5 @@
+import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+
+// No incrementalCache override: the app has no ISR routes, so the default
+// in-memory behaviour is sufficient and avoids provisioning an R2 bucket.
+export default defineCloudflareConfig({});
